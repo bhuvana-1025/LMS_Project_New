@@ -1,0 +1,5 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/client",
+  "functions": { "api/index.js": { "includeFiles": "server/schema.sql", "maxDuration": 60 } }
+}
