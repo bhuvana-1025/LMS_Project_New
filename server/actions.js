@@ -1,4 +1,17 @@
-import { uid, now, get, check, valid, fields, scope, automatic } from './access.js'
+import {
+  uid,
+  now,
+  get,
+  check,
+  valid,
+  fields,
+  scope,
+  automatic,
+  certified,
+  examsLeft,
+  early,
+  joinable,
+} from './access.js'
 export async function mutate(d, u, action, p, hash) {
   const A = u.role === 'Admin',
     T = u.role === 'Tutor',
@@ -63,10 +76,18 @@ export async function mutate(d, u, action, p, hash) {
             r.email?.includes('@') &&
             r.number,
         )
+        valid(
+          !(old?.legacy && r.password),
+          'This password is managed in the previous LMS. Change it there.',
+        )
+        valid(
+          !(r.role === 'Student' && (old?.legacy || old?.mirror) && r.number !== old.number),
+          'The register number is linked to the old LMS and cannot be changed.',
+        )
         file(r.photo)
         const username = r.username.trim().toLowerCase()
         valid(
-          /^[a-z0-9._-]{3,64}$/.test(username),
+          /^[a-z0-9._-]{3,64}$/.test(username) || (old?.legacy && username === old.username),
           'Use 3–64 letters, digits, dots, hyphens or underscores for usernames.',
         )
         valid(
@@ -82,12 +103,18 @@ export async function mutate(d, u, action, p, hash) {
         const data = {
           ...fields(
             r,
-            'name role email number department year semester mobile photo qualification specialisation experience',
+            'name role email number department year semester mobile gender district university photo qualification specialisation experience',
           ),
           username,
           courses: list(r.courses || [], d.courses),
         }
         if (r.role === 'Student') {
+          const same = old && JSON.stringify(old.courses) === JSON.stringify(data.courses)
+          valid(same || data.courses.length <= 1, 'A student can take only one course at a time.')
+          if (old && !same) {
+            checkCourse(d, old, data.courses[0], true)
+            keepHistory(d, old, data.courses[0])
+          }
           valid(
             get(d.colleges, r.college) && get(d.batches, r.batch)?.college === r.college,
             'Choose a batch from the same college.',
@@ -103,17 +130,11 @@ export async function mutate(d, u, action, p, hash) {
           for (const tid of data.tutors) {
             const t = get(d.people, tid)
             valid(
-              (!t.batches.length || t.batches.includes(data.batch)) &&
-                (!t.colleges.length || t.colleges.includes(data.college)) &&
-                t.courses.some((x) => data.courses.includes(x)),
-              'Tutor must share the college, batch and at least one course.',
+              t.courses.some((x) => data.courses.includes(x)),
+              'Choose a tutor who teaches the course of this student.',
             )
           }
-        } else
-          Object.assign(data, {
-            batches: list(r.batches || [], d.batches),
-            colleges: list(r.colleges || [], d.colleges),
-          })
+        }
         if (!old || r.password) {
           data.password = await hash(r.password)
           d.tokens = d.tokens.filter((s) => s.user !== r.id)
@@ -129,6 +150,46 @@ export async function mutate(d, u, action, p, hash) {
         if (added.length)
           event('New course enrolment', added.map((x) => get(d.courses, x).name).join(', '), [who.id])
       }
+      break
+    }
+    case 'assign': {
+      check(A)
+      const tutor = get(d.people, p.tutor)
+      valid(
+        !p.tutor || (tutor?.role === 'Tutor' && tutor.courses.includes(p.course)),
+        'Choose a tutor who teaches this course.',
+      )
+      valid(get(d.courses, p.course)?.status === 'Published', 'Choose a published course.')
+      const students = list(p.ids, d.people).map((x) => get(d.people, x))
+      valid(
+        students.length && students.every((s) => s.role === 'Student'),
+        'Select one or more students.',
+      )
+      for (const s of students) {
+        valid(
+          !certified(d, s.id, p.course),
+          s.name + ' has already completed ' + get(d.courses, p.course).name + '.',
+        )
+        // One student can still be corrected before starting. A group never changes course by mistake.
+        checkCourse(d, s, p.course, students.length === 1 && !!p.replace)
+      }
+      const enrolled = students.filter((s) => !s.courses.includes(p.course))
+      for (const s of students) {
+        const kept =
+          !p.replace && s.courses.includes(p.course)
+            ? s.tutors.filter((x) => get(d.people, x)?.courses.includes(p.course))
+            : []
+        keepHistory(d, s, p.course)
+        s.courses = [p.course]
+        s.tutors = [...new Set([...kept, ...(tutor ? [tutor.id] : [])])]
+      }
+      if (enrolled.length)
+        event(
+          'New course enrolment',
+          get(d.courses, p.course).name,
+          enrolled.map((s) => s.id),
+        )
+      p.title = students.length + ' students to ' + (tutor?.name || get(d.courses, p.course).name)
       break
     }
     case 'toggle': {
@@ -151,7 +212,7 @@ export async function mutate(d, u, action, p, hash) {
       if (['colleges', 'batches', 'courses'].includes(p.kind))
         valid(
           ![...d.people, ...d.batches, ...d.lessons, ...d.classes, ...d.tasks, ...d.certs].some((r) =>
-            [r.college, r.batch, r.course, ...(r[p.kind] || [])].includes(id),
+            [r.college, r.batch, r.course, ...(r.courses || [])].includes(id),
           ),
           'Reassign linked records first, or archive this course.',
         )
@@ -189,7 +250,7 @@ export async function mutate(d, u, action, p, hash) {
           p,
           action === 'courses'
             ? 'name description duration objectives thumbnail status sequential threshold'
-            : 'name city college',
+            : 'name city code college',
         ),
       )
       break
@@ -197,6 +258,8 @@ export async function mutate(d, u, action, p, hash) {
     case 'lessons': {
       check(A)
       course()
+      valid(!p.url || /^https:\/\//i.test(p.url), 'Use an HTTPS link.')
+      valid(p.kind !== 'Document' || p.attachment || p.url, 'Upload the PDF, or add a link to it.')
       valid(
         p.title &&
           p.module &&
@@ -206,7 +269,7 @@ export async function mutate(d, u, action, p, hash) {
       )
       record(
         'lessons',
-        fields(p, 'title chapter module order course description video url attachment download'),
+        fields(p, 'title kind chapter module order course description video url attachment download'),
       )
       break
     }
@@ -235,14 +298,37 @@ export async function mutate(d, u, action, p, hash) {
     case 'tasks':
     case 'news': {
       check(A || T)
-      if (id) check(get(v[action], id))
+      if (id)
+        check(get(v[action], id) && (A || action === 'tasks' || get(d[action], id).author === u.id))
+      // After the first attempt only the due date, extra attempts and extra students can change.
+      const attempted =
+        action === 'tasks' && id ? d.work.filter((w) => w.task === id).map((w) => w.user) : []
+      const previous = get(d[action], id)?.targets || []
+      if (attempted.length) {
+        const old = get(d.tasks, id)
+        p = {
+          ...old,
+          due: p.due,
+          targets: p.targets,
+          auto: p.auto,
+          ...(old.type === 'Quiz' ? { limit: Math.max(+old.limit, Math.floor(+p.limit) || 0) } : {}),
+        }
+      }
       if (action !== 'news') course()
-      const targets = list(p.targets, v.people)
+      const everyone = action !== 'news' && !!p.auto
+      const enrolled = (x) => {
+        const s = get(d.people, x)
+        return s?.role === 'Student' && s.courses.includes(p.course)
+      }
+      // Students of other tutors stay on a shared assessment when this tutor edits it.
+      const others =
+        action === 'tasks' && T ? previous.filter((x) => enrolled(x) && !get(v.people, x)) : []
+      const targets = everyone ? previous.filter(enrolled) : list(p.targets, v.people)
       valid(
         typeof p.title === 'string' &&
           p.title.trim() &&
-          targets.length &&
-          targets.every((x) => (action === 'news' ? x !== u.id : target(x, p.course))),
+          (targets.length || everyone) &&
+          (everyone || targets.every((x) => (action === 'news' ? x !== u.id : target(x, p.course)))),
         'Select eligible recipients.',
       )
       if (action === 'classes')
@@ -257,7 +343,11 @@ export async function mutate(d, u, action, p, hash) {
           'Use a valid schedule and an HTTPS meeting link.',
         )
       if (action === 'tasks') {
-        valid(Date.parse(p.due) && ['Assignment', 'Quiz'].includes(p.type))
+        valid(
+          Date.parse(p.due) &&
+            ['Assignment', 'Quiz'].includes(p.type) &&
+            (!p.category || (p.category === 'Exam' && p.type === 'Quiz')),
+        )
         if (p.type === 'Quiz')
           valid(
             p.minutes > 0 &&
@@ -277,28 +367,46 @@ export async function mutate(d, u, action, p, hash) {
               ),
             'Check each question, choice and answer key.',
           )
-        if (id)
-          valid(!d.work.some((w) => w.task === id), 'Assessments are locked after the first attempt.')
       }
-      record(action, {
+      // A class that is moved to a later time takes its attendance again.
+      const before = action === 'classes' && id && get(d.classes, id)
+      if (before && Date.parse(p.at) + 60000 * p.duration > Date.now()) {
+        const moved = Date.parse(p.at) - early > Date.now()
+        d.attendance = d.attendance.filter(
+          (a) => !(a.session === id && a.auto && (moved || a.status === 'Absent')),
+        )
+        before.closed = false
+        if (moved) before.joined = {}
+      }
+      const saved = record(action, {
         ...fields(
           p,
           action === 'news'
             ? 'title message'
             : action === 'tasks'
-              ? 'title type course description attachment due minutes limit pass questions random module'
-              : 'title course at duration recording url description',
+              ? 'title type category auto course description attachment due minutes limit pass questions random module'
+              : 'title course auto at duration recording url description',
         ),
-        targets,
+        targets: [...new Set([...targets, ...others, ...attempted])],
         author: get(d[action], id)?.author || u.id,
       })
-      if (action !== 'news')
-        event(action === 'tasks' ? p.type + ' assigned' : 'Class scheduled', p.title, targets)
+      if (action !== 'news') includeEveryone(d, [get(d[action], saved.id)])
+      saved.targets = get(d[action], saved.id).targets
+      const informed = attempted.length
+        ? saved.targets.filter((x) => !previous.includes(x))
+        : saved.targets
+      if (action !== 'news' && informed.length)
+        event(
+          action === 'tasks' ? (p.category || p.type) + ' assigned' : 'Class scheduled',
+          p.title,
+          informed,
+        )
       break
     }
     case 'start': {
       check(S)
       isTask()
+      valid(!get(v.tasks, p.task).locked, 'Complete the earlier work in this course first.')
       valid(task.type === 'Quiz' && new Date(task.due) > new Date(), 'Quiz closed.')
       let past = d.work.filter((w) => w.task === task.id && w.user === u.id)
       if (past.some((w) => w.status === 'In progress')) break
@@ -320,6 +428,7 @@ export async function mutate(d, u, action, p, hash) {
     case 'saveAnswers': {
       check(S)
       isTask()
+      valid(!get(v.tasks, p.task).locked, 'Complete the earlier work in this course first.')
       let own = d.work.filter((w) => w.task === p.task && w.user === u.id)
       let w = own.at(-1)
       if (task.type === 'Quiz') {
@@ -370,11 +479,26 @@ export async function mutate(d, u, action, p, hash) {
       break
     }
     case 'join': {
-      let cl = get(v.classes, id)
-      check(cl && cl.url)
+      check(get(v.classes, id))
       const item = get(d.classes, id)
+      valid(item.url, 'The meeting link is not added yet.')
+      if (S) {
+        valid(joinable(item), 'This class is not open. It opens 10 minutes before the start.')
+        // The first click marks the student. The tutor can correct it later.
+        if (!d.attendance.some((a) => a.session === id && a.user === u.id))
+          d.attendance.push({
+            id: uid(),
+            session: id,
+            user: u.id,
+            status: Date.now() <= Date.parse(item.at) + early ? 'Present' : 'Late',
+            auto: true,
+            date: item.at.slice(0, 10),
+            created: item.at,
+            correction: null,
+          })
+      }
       if (!item.joined) item.joined = {}
-      item.joined[u.id] = now()
+      item.joined[u.id] ??= now()
       break
     }
     case 'mark': {
@@ -404,6 +528,7 @@ export async function mutate(d, u, action, p, hash) {
           created: c?.at || date + 'T06:00:00Z',
           photo: p.photo,
           location: p.location,
+          auto: false,
           correction: null,
         })
       }
@@ -454,7 +579,9 @@ export async function mutate(d, u, action, p, hash) {
       break
     }
     case 'certificate': {
-      check(A)
+      // A tutor approves for their own students. Only an Admin reissues or revokes.
+      check(A || (T && p.status === 'Approved'))
+      check(Array.isArray(p.ids) && p.ids.every((i) => get(v.certs, i)))
       for (const key of list(p.ids, d.certs)) {
         let c = get(d.certs, key)
         if (p.status === 'Reissue') {
@@ -468,6 +595,8 @@ export async function mutate(d, u, action, p, hash) {
           })
         } else if (p.status === 'Approved') {
           valid(c.status === 'Pending')
+          const exam = c.kind === 'Course Completion' && examsLeft(d, c.user, c.course)[0]
+          valid(!exam, get(d.people, c.user)?.name + ' has not passed ' + exam?.title + ' yet.')
           c.status = 'Approved'
           c.issued = now()
           c.recipient = get(d.people, c.user)?.name
@@ -498,9 +627,82 @@ export async function mutate(d, u, action, p, hash) {
     default:
       valid(false, 'Unknown action.')
   }
+  if (['people', 'import', 'assign'].includes(action)) includeEveryone(d, [...d.tasks, ...d.classes])
   if (!['progress', 'saveAnswers'].includes(action))
     log(action, { detail: p.title || p.name || p.kind || p.id || p.task || '' })
-  if (['progress', 'mark', 'decision', 'settings', 'lessons', 'courses'].includes(action)) automatic(d)
+  if (
+    [
+      'progress',
+      'submit',
+      'grade',
+      'join',
+      'mark',
+      'decision',
+      'settings',
+      'lessons',
+      'courses',
+    ].includes(action)
+  ) {
+    const before = d.certs.length
+    automatic(d)
+    // Tell the student's tutors that a certificate is waiting for them.
+    for (const c of d.certs.slice(before)) {
+      const student = get(d.people, c.user)
+      if (student?.role !== 'Student') continue
+      const tutors = student.tutors.filter((i) => get(d.people, i)?.courses.includes(c.course))
+      if (tutors.length)
+        event('Certificate to approve', student.name + ' • ' + get(d.courses, c.course).name, tutors)
+    }
+  }
+}
+// Checks one course at a time: the next one opens after the certificate, and never twice.
+function checkCourse(d, s, next, correction) {
+  valid(
+    !certified(d, s.id, next) || s.courses.includes(next),
+    s.name + ' has already completed ' + get(d.courses, next)?.name + '.',
+  )
+  const current = s.courses.length === 1 && s.courses[0] !== next ? s.courses[0] : null
+  if (!current || certified(d, s.id, current)) return
+  const started =
+    d.progress.some((p) => p.user === s.id && p.course === current && p.done.length) ||
+    d.work.some((w) => w.user === s.id && get(d.tasks, w.task)?.course === current)
+  valid(
+    correction && !started,
+    s.name +
+      ' is still taking ' +
+      get(d.courses, current)?.name +
+      '. The next course opens after the completion certificate is approved.',
+  )
+}
+// Keeps the completed course and its tutors in the student's profile.
+function keepHistory(d, s, next) {
+  for (const course of s.courses.filter((c) => c !== next && certified(d, s.id, c)))
+    s.history = [
+      ...(s.history || []).filter((h) => h.course !== course),
+      {
+        course,
+        tutor: s.tutors
+          .map((x) => get(d.people, x))
+          .filter((t) => t?.courses.includes(course))
+          .map((t) => t.name)
+          .join(', '),
+      },
+    ]
+}
+// Work marked for the whole course also reaches students who join later.
+// A tutor's class is only for that tutor's own students.
+export function includeEveryone(d, items) {
+  for (const t of items.filter((t) => t.auto)) {
+    const tutor = t.at && get(d.people, t.author)?.role === 'Tutor' && t.author
+    for (const s of d.people)
+      if (
+        s.role === 'Student' &&
+        s.courses.includes(t.course) &&
+        (!tutor || s.tutors.includes(tutor)) &&
+        !t.targets.includes(s.id)
+      )
+        t.targets.push(s.id)
+  }
 }
 function gradeQuiz(t, w) {
   let correct = 0,
@@ -521,6 +723,28 @@ function gradeQuiz(t, w) {
   })
 }
 export function expire(d) {
+  // When an online class ends, students who never joined are absent. If nobody joined, the class
+  // probably did not happen, so nothing is marked.
+  for (const c of d.classes) {
+    const end = Date.parse(c.at) + 60000 * c.duration
+    if (!c.url || c.closed || Date.now() < end || Date.now() > end + 7 * 864e5) continue
+    if (!c.targets.some((x) => c.joined?.[x])) continue
+    c.closed = true
+    for (const user of c.targets) {
+      if (!get(d.people, user)?.courses?.includes(c.course)) continue
+      if (d.attendance.some((a) => a.session === c.id && a.user === user)) continue
+      d.attendance.push({
+        id: uid(),
+        session: c.id,
+        user,
+        status: 'Absent',
+        auto: true,
+        date: c.at.slice(0, 10),
+        created: c.at,
+        correction: null,
+      })
+    }
+  }
   for (let w of d.work.filter((w) => w.status === 'In progress')) {
     let t = get(d.tasks, w.task)
     if (t && Date.now() > Math.min(Date.parse(t.due), Date.parse(w.started) + 60000 * t.minutes) + 1500)

@@ -15,10 +15,13 @@ import {
   Settings,
   CalendarDays,
   LockKeyhole,
+  RefreshCw,
 } from 'lucide-react'
 import {
   useApp,
   get,
+  courseTutors,
+  certified,
   one,
   name,
   fileURL,
@@ -43,54 +46,22 @@ import {
   row,
   download,
 } from './ui'
-const generate = () => crypto.randomUUID().slice(0, 15) + 'A!'
-function PersonForm({ person, student }) {
+export const generate = () => crypto.randomUUID().slice(0, 15) + 'A!'
+function TutorForm({ person }) {
   const { d, act } = useApp()
-  let optional = ['photo', 'Profile photo', 'file', 'image/png,image/jpeg,image/webp', true]
   return (
     <Form
-      initial={
-        person
-          ? { ...person, password: '' }
-          : { role: student ? 'Student' : 'Tutor', password: generate() }
-      }
-      fields={(v) => [
+      initial={person ? { ...person, password: '' } : { role: 'Tutor', password: generate() }}
+      fields={[
         ['name', 'Full name'],
-        ['number', student ? 'Register number' : 'Tutor ID'],
+        ['number', 'Tutor ID'],
         ['email', 'Email address', 'email'],
         ['mobile', 'Mobile number', 'tel', {}, true],
-        ...(student
-          ? [
-              ['college', 'College', 'select', one(d.colleges)],
-              ['batch', 'Batch', 'select', one(d.batches.filter((b) => b.college === v.college))],
-              ['department', 'Department'],
-              ['year', 'Year of study', 'number', { min: 1, max: 8 }],
-              ['semester', 'Semester', 'number', { min: 1, max: 16 }],
-            ]
-          : [
-              ['qualification', 'Qualification'],
-              ['specialisation', 'Specialisation'],
-              ['experience', 'Experience', 'text', {}, true],
-              ['colleges', 'Colleges', 'multi', one(d.colleges), true],
-              ['batches', 'Batches', 'multi', one(d.batches), true],
-            ]),
+        ['qualification', 'Qualification'],
+        ['specialisation', 'Specialisation'],
+        ['experience', 'Experience', 'text', {}, true],
         ['courses', 'Courses', 'multi', one(d.courses), true],
-        student && [
-          'tutors',
-          'Assigned tutors',
-          'multi',
-          one(
-            d.people.filter(
-              (p) =>
-                p.role === 'Tutor' &&
-                (!p.batches.length || p.batches.includes(v.batch)) &&
-                (!p.colleges.length || p.colleges.includes(v.college)) &&
-                p.courses.some((c) => v.courses?.includes(c)),
-            ),
-          ),
-          true,
-        ],
-        optional,
+        ['photo', 'Profile photo', 'file', 'image/png,image/jpeg,image/webp', true],
         ['username', 'Username'],
         [
           'password',
@@ -117,11 +88,164 @@ function PersonForm({ person, student }) {
     />
   )
 }
-function Importer() {
+function OldLMS() {
+  const { act } = useApp(),
+    [busy, set] = useState(false),
+    [result, show] = useState(null)
+  async function run() {
+    set(true)
+    const value = await act('legacy', {}, null, false)
+    if (value) show(value.summary)
+    set(false)
+  }
+  return (
+    <div className="stack">
+      <p>
+        Brings in colleges, courses, videos, tutors, students, enrolments, quizzes, assignments, marks
+        and certificates from the old LMS. It is safe to repeat: details already entered here are kept,
+        and passwords are never copied.
+      </p>
+      {result && (
+        <>
+          <p>
+            <b>
+              Added{' '}
+              {Object.entries(result.added)
+                .map(([k, n]) => n + ' ' + k)
+                .join(', ')}
+              . Copied {result.copied} students to the old LMS.
+            </b>
+          </p>
+          {result.notes.map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </>
+      )}
+      <button className="btn primary" disabled={busy} onClick={run}>
+        <RefreshCw />
+        {busy ? 'Syncing…' : result ? 'Sync again' : 'Sync now'}
+      </button>
+    </div>
+  )
+}
+export function AssignTutor() {
+  const { d, act } = useApp(),
+    tutors = d.people.filter((p) => p.role === 'Tutor' && p.active),
+    [tutor, pick] = useState(''),
+    [course, choose] = useState(''),
+    [batch, filter] = useState(''),
+    [ids, set] = useState([]),
+    [busy, wait] = useState(false)
+  const t = get(d.people, tutor)
+  const fits = d.people.filter((s) => t && s.role === 'Student')
+  const done = (s) => s.courses.length === 1 && s.courses[0] === course && s.tutors.includes(tutor),
+    current = (s) => (s.courses.length === 1 && s.courses[0] !== course ? s.courses[0] : null),
+    // The next course opens after the certificate. A completed course is never given twice.
+    completed = (s) => course && certified(d, s.id, course),
+    taking = (s) => current(s) && !certified(d, s.id, current(s)),
+    note = (s) =>
+      completed(s)
+        ? ' · Already completed'
+        : done(s)
+          ? ' · Already assigned'
+          : taking(s)
+            ? ' · Taking ' + name(d.courses, current(s))
+            : current(s)
+              ? ' · Completed ' + name(d.courses, current(s))
+              : s.courses.length > 1
+                ? ' · In ' + s.courses.length + ' courses, will keep only this one'
+                : '',
+    closed = (s) => !!(completed(s) || done(s) || taking(s)),
+    shown = fits.filter((s) => !batch || s.batch === batch),
+    open = shown.filter((s) => !closed(s)),
+    all = open.length > 0 && open.every((s) => ids.includes(s.id))
+  async function save() {
+    wait(true)
+    await act('assign', { tutor, course, ids }, ids.length + ' students assigned to ' + t.name)
+    wait(false)
+  }
+  return (
+    <div className="stack">
+      <Select
+        placeholder="Choose a tutor"
+        options={one(tutors)}
+        value={tutor}
+        onChange={(x) => {
+          pick(x)
+          const courses = get(d.people, x)?.courses || []
+          choose(courses.length === 1 ? courses[0] : '')
+          filter('')
+          set([])
+        }}
+      />
+      {t && !t.courses.length && <p>Give this tutor a course first, on the Tutors page.</p>}
+      {t && t.courses.length > 0 && (
+        <Select
+          placeholder="Choose a course"
+          options={one(d.courses.filter((c) => t.courses.includes(c.id)))}
+          value={course}
+          onChange={(x) => {
+            choose(x)
+            set([])
+          }}
+        />
+      )}
+      {t && course && (
+        <>
+          <Select
+            placeholder="All batches"
+            options={one(d.batches.filter((b) => fits.some((s) => s.batch === b.id)))}
+            value={batch}
+            onChange={filter}
+          />
+          <p>
+            A student takes one course at a time, and the next one opens after the certificate is
+            approved.
+          </p>
+          {open.length > 0 && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={all}
+                onChange={() => {
+                  const listed = open.map((s) => s.id)
+                  set(all ? ids.filter((x) => !listed.includes(x)) : [...new Set([...ids, ...listed])])
+                }}
+              />
+              Select all {open.length}
+            </label>
+          )}
+          <div className="checklist">
+            {shown.map((s) => (
+              <label key={s.id}>
+                <input
+                  type="checkbox"
+                  disabled={closed(s)}
+                  checked={done(s) || ids.includes(s.id)}
+                  onChange={(e) =>
+                    set(e.target.checked ? [...ids, s.id] : ids.filter((x) => x !== s.id))
+                  }
+                />
+                {s.name} · {s.number} · {name(d.batches, s.batch)}
+                {note(s)}
+              </label>
+            ))}
+            {!shown.length && <span>No students match this tutor</span>}
+          </div>
+          <button className="btn primary" disabled={!ids.length || busy} onClick={save}>
+            <UserRoundCheck />
+            Assign {ids.length} students
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+export function Importer() {
   const { d, act, tell } = useApp(),
     [rows, set] = useState([])
   const columns =
-    'name,number,email,mobile,username,password,college,batch,department,year,semester,courses,tutors'
+    'name,number,email,mobile,gender,username,password,college,batch,department,year,semester,district,university,courses,tutors'
   async function parse(e) {
     let f = e.target.files[0]
     if (!f) return
@@ -183,8 +307,8 @@ function Importer() {
     <div className="stack">
       <p>
         Use the first worksheet or CSV. Enter college, batch and course names exactly as listed. Use
-        tutor usernames. Separate multiple courses or tutors with |. Provide one unique password of 10
-        or more characters per student.
+        tutor usernames. Give each student one course only. Separate multiple tutors with |. Provide one
+        unique password of 10 or more characters per student.
       </p>
       <button
         className="btn"
@@ -199,8 +323,8 @@ function Importer() {
       {rows.length > 0 && (
         <>
           <Table
-            heads={['Student', 'Register no.', 'Username']}
-            rows={rows.map((x) => [x.name, x.number, x.username])}
+            heads={['Student', 'Register no.', 'Username', 'District', 'University']}
+            rows={rows.map((x) => [x.name, x.number, x.username, x.district, x.university])}
           />
           <button className="btn primary" onClick={() => act('import', { rows }, 'Students imported')}>
             Import {rows.length} students
@@ -210,9 +334,12 @@ function Importer() {
     </div>
   )
 }
-function Details({ id }) {
+export function Details({ id }) {
   const { d } = useApp(),
-    p = get(d.people, id)
+    p = get(d.people, id),
+    completed = d.certs.filter(
+      (c) => c.user === id && c.kind === 'Course Completion' && c.status === 'Approved',
+    )
   return (
     <div className="stack">
       <div className="person">
@@ -231,15 +358,31 @@ function Details({ id }) {
       </p>
       {p.role === 'Student' && (
         <p>
-          {name(d.colleges, p.college)} · {name(d.batches, p.batch)} · Year {p.year} · Semester{' '}
-          {p.semester}
+          {[
+            get(d.colleges, p.college)?.name || 'No college',
+            get(d.batches, p.batch)?.name || 'No batch',
+            p.year && 'Year ' + p.year,
+            p.semester && 'Semester ' + p.semester,
+            p.gender,
+            p.district,
+            p.university,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       )}
       <h3>Attendance · {attend(d.attendance.filter((a) => a.user === id))}%</h3>
       <Table
-        heads={['Course', p.role === 'Student' ? 'Progress' : 'Sessions completed']}
+        heads={['Course', ...(p.role === 'Student' ? ['Tutor', 'Progress'] : ['Sessions completed'])]}
         rows={p.courses.map((c) => [
           name(d.courses, c),
+          ...(p.role === 'Student'
+            ? [
+                courseTutors(d, c, p)
+                  .map((t) => t.name)
+                  .join(', ') || 'Not assigned',
+              ]
+            : []),
           p.role === 'Student'
             ? progress(d, c, p.id).percent + '%'
             : d.classes.filter(
@@ -250,6 +393,23 @@ function Details({ id }) {
               ).length,
         ])}
       />
+      {p.role === 'Student' && completed.length > 0 && (
+        <>
+          <h3>Completed courses</h3>
+          <Table
+            heads={['Course', 'Tutor', 'Certificate approved']}
+            rows={completed.map((c) => [
+              name(d.courses, c.course),
+              p.history?.find((h) => h.course === c.course)?.tutor ||
+                courseTutors(d, c.course, p)
+                  .map((t) => t.name)
+                  .join(', ') ||
+                '—',
+              date(c.issued),
+            ])}
+          />
+        </>
+      )}
       {p.role === 'Student' && (
         <Table
           heads={['Task', 'Status', 'Marks']}
@@ -289,27 +449,15 @@ export function People() {
             [...new Set(d.people.map((p) => p.department).filter(Boolean))],
           ],
           ['batch', 'All batches', one(d.batches)],
-          ...(A ? [['tutors', 'All tutors', one(d.people.filter((p) => p.role === 'Tutor'))]] : []),
         ]
       : []),
   ]
-  const edit = (p) =>
-    modal(
-      (p ? 'Edit ' : 'Add ') + role.toLowerCase(),
-      <PersonForm person={p} student={student} />,
-      true,
-    )
+  const edit = (p) => modal((p ? 'Edit ' : 'Add ') + role.toLowerCase(), <TutorForm person={p} />, true)
   return (
     <>
       <Title title={(A ? '' : 'My ') + page} sub={people.length + ' matching accounts'}>
         {A && (
           <>
-            {student && (
-              <button className="btn" onClick={() => modal('Import students', <Importer />)}>
-                <Upload />
-                Bulk import
-              </button>
-            )}
             <button className="btn primary" onClick={() => edit()}>
               <UserRoundPlus />
               Add {role.toLowerCase()}
@@ -388,6 +536,7 @@ export function Groups() {
         fields={[
           ['name', 'Name'],
           b ? ['college', 'College', 'select', one(d.colleges)] : ['city', 'City'],
+          !b && ['code', 'College code', 'text', {}, true],
         ]}
         onSave={(v) => act(kind, v)}
       />,
@@ -461,7 +610,8 @@ function Mark() {
     d.attendance.find(
       (a) => a.user === p.id && (session ? session === a.session : !a.session && a.date === day),
     )?.status ||
-    'Present'
+    // When others joined with the link, a student who did not is suggested as absent.
+    (p.role === 'Student' && c?.targets.some((x) => c.joined?.[x]) ? 'Absent' : 'Present')
   return (
     <Form
       fields={[
@@ -542,7 +692,16 @@ export function Attendance() {
   let arr = sorted(d.attendance).filter((a) => !q || a.created.startsWith(q))
   return (
     <>
-      <Title title="Attendance" sub={attend(arr) + '% attendance across ' + arr.length + ' entries'}>
+      <Title
+        title="Attendance"
+        sub={
+          attend(arr) +
+          '% attendance across ' +
+          arr.length +
+          ' entries.' +
+          (S ? '' : ' Online classes are marked automatically. Use Mark attendance to correct them.')
+        }
+      >
         <button className="btn" onClick={() => go('Calendar')}>
           <CalendarDays />
           Calendar
@@ -614,10 +773,10 @@ export function Attendance() {
   )
 }
 export function Profile() {
-  const { act, m, d, A, modal } = useApp()
+  const { act, m, d, A, modal, page } = useApp()
   return (
     <>
-      <Title title="My profile" sub={m.role + ' · @' + m.username}>
+      <Title title={page} sub={m.role + ' · @' + m.username}>
         <button
           className="btn"
           onClick={() =>
@@ -681,24 +840,12 @@ export function Profile() {
           />
         </div>
       )}
-    </>
-  )
-}
-export function Activity() {
-  const { d } = useApp()
-  return (
-    <>
-      <Title title="Activity log" />
-      <Table
-        search
-        heads={['Date', 'Account', 'Action', 'Details']}
-        rows={sorted(d.log).map((l) => [
-          stamp(l.created),
-          name(d.people, l.user),
-          l.action,
-          l.detail || '—',
-        ])}
-      />
+      {A && d.legacy && (
+        <div className="panel pad stack spaced">
+          <h2>Old LMS</h2>
+          <OldLMS />
+        </div>
+      )}
     </>
   )
 }

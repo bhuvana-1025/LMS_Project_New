@@ -12,21 +12,96 @@ export const fields = (source, list) =>
       .filter((k) => Object.hasOwn(source, k))
       .map((k) => [k, source[k]]),
   )
+// "Module 2" and "Module 2: Charts" are the same module.
+const moduleKey = (x) => {
+  const name = String(x || '')
+    .trim()
+    .toLowerCase()
+  return name.match(/^module\s*\d+/)?.[0].replace(/\s+/g, ' ') || name
+}
+// The videos and PDFs that a student must still finish before starting an assessment.
+// Work for a module needs that module. Exams need the whole course, with its quizzes and assignments.
+export function remaining(d, user, task) {
+  const all = d.lessons.filter((l) => l.course === task.course),
+    key = task.category === 'Exam' ? '' : moduleKey(task.module),
+    own = key ? all.filter((l) => moduleKey(l.module) === key) : []
+  const done = d.progress.find((p) => p.user === user && p.course === task.course)?.done || []
+  const left = (own.length ? own : all).filter((l) => !done.includes(l.id))
+  const pdfs = left.filter((l) => l.kind === 'Document').length
+  // An assignment counts after the tutor has marked it. A quiz counts once it is submitted.
+  // An exam that the student has already started stays open.
+  const state = (t) => d.work.find((w) => w.task === t.id && w.user === user)?.status
+  const undone =
+    task.category === 'Exam' && !state(task)
+      ? d.tasks.filter(
+          (t) =>
+            t.course === task.course &&
+            t.category !== 'Exam' &&
+            t.targets.includes(user) &&
+            !d.work.some(
+              (w) =>
+                w.task === t.id &&
+                w.user === user &&
+                (w.status === 'Graded' || (w.status === 'Submitted' && t.type === 'Quiz')),
+            ),
+        )
+      : []
+  const quizzes = undone.filter((t) => t.type === 'Quiz').length
+  const unchecked = undone.filter((t) => t.type !== 'Quiz' && state(t) === 'Submitted').length
+  return {
+    videos: left.length - pdfs,
+    pdfs,
+    quizzes,
+    assignments: undone.length - quizzes - unchecked,
+    unchecked,
+  }
+}
+// The exams of a course that a student has not passed yet. The best attempt counts.
+export const examsLeft = (d, user, course) =>
+  d.tasks.filter(
+    (t) =>
+      t.category === 'Exam' &&
+      t.course === course &&
+      t.targets.includes(user) &&
+      !d.work.some(
+        (w) => w.task === t.id && w.user === user && w.status === 'Graded' && w.score >= t.pass,
+      ),
+  )
+// A course is completed when its completion certificate is approved.
+export const certified = (d, user, course) =>
+  d.certs.some(
+    (c) =>
+      c.user === user &&
+      c.course === course &&
+      c.kind === 'Course Completion' &&
+      c.status === 'Approved',
+  )
+// A student studies one course at a time. If older records hold several, the furthest one is
+// current and the others wait until its certificate is approved.
+export function currentCourse(d, s) {
+  const done = (id) => d.progress.find((p) => p.user === s.id && p.course === id)?.done.length || 0
+  return s.courses
+    .filter((id) => get(d.courses, id)?.status === 'Published' && !certified(d, s.id, id))
+    .reduce((best, id) => (best === undefined || done(id) > done(best) ? id : best), undefined)
+}
+// A class opens 10 minutes early. Joining later than 10 minutes after the start is late.
+export const early = 600000
+export const joinable = (c, time = Date.now()) =>
+  !!c.url && time >= Date.parse(c.at) - early && time < Date.parse(c.at) + 60000 * c.duration
 export function scope(d, u) {
   const A = u.role === 'Admin',
     T = u.role === 'Tutor',
     S = u.role === 'Student',
     self = (p) => p.id === u.id
-  const roster = (p) =>
-    A ||
-    self(p) ||
-    (T &&
-      p.role === 'Student' &&
-      p.tutors.includes(u.id) &&
-      (!u.batches.length || u.batches.includes(p.batch)) &&
-      (!u.colleges.length || u.colleges.includes(p.college)))
+  const roster = (p) => A || self(p) || (T && p.role === 'Student' && p.tutors.includes(u.id))
+  const current = S && currentCourse(d, u),
+    demo = !!d.settings[0]?.demo
   const courses = d.courses.filter(
-    (c) => A || (u.courses.includes(c.id) && (!S || c.status === 'Published')),
+    (c) =>
+      A ||
+      (u.courses.includes(c.id) && (!S || c.id === current || (demo && c.status === 'Published'))) ||
+      // Completed courses stay in the student's profile.
+      (S && certified(d, u.id, c.id)),
   )
   const course = (id) => !!get(courses, id)
   const people = d.people
@@ -34,9 +109,9 @@ export function scope(d, u) {
     .map((p) => {
       if (!A && !self(p) && p.role === 'Tutor')
         return fields(p, 'id name role photo specialisation courses')
-      let { password, ...person } = p
+      let { password, mirror, seen, account, listed, ...person } = p
       if (T && !self(p)) return { ...person, courses: person.courses.filter(course), tutors: [u.id] }
-      return person
+      return S && self(p) ? { ...person, courses: person.courses.filter(course) } : person
     })
   const user = (id) => !!get(people, id) && (T || A || id === u.id)
   const targets = (r) =>
@@ -54,15 +129,12 @@ export function scope(d, u) {
           joined: Object.fromEntries(Object.entries(r.joined || {}).filter(([id]) => user(id))),
           targets: r.targets.filter(user),
         }
-  const tasks = d.tasks.filter(targets).map(audience),
+  // Assessments belong to the course: every tutor of the course shares them.
+  const assessment = (t) => A || (course(t.course) && (T || t.targets.includes(u.id)))
+  const tasks = d.tasks.filter(assessment).map(audience),
     classes = d.classes.filter(targets).map(audience)
   const groups = (key) =>
-    d[key].filter(
-      (g) =>
-        A ||
-        u[key]?.includes(g.id) ||
-        people.some((p) => p[key === 'batches' ? 'batch' : 'college'] === g.id),
-    )
+    d[key].filter((g) => A || people.some((p) => p[key === 'batches' ? 'batch' : 'college'] === g.id))
   const progress = d.progress.filter((r) => user(r.user) && course(r.course))
   const work = d.work
     .filter((r) => get(tasks, r.task) && user(r.user))
@@ -81,8 +153,11 @@ export function scope(d, u) {
       .filter((r) => course(r.course))
       .map((l) => {
         if (!S) return l
-        const prev = d.lessons.filter((v) => v.course === l.course && v.order < l.order)
+        // Only videos follow an order. PDFs are always open.
+        const video = (v) => v.kind !== 'Document'
+        const prev = d.lessons.filter((v) => v.course === l.course && v.order < l.order && video(v))
         if (
+          video(l) &&
           get(courses, l.course).sequential &&
           prev.some((v) => !progress.find((p) => p.course === l.course)?.done.includes(v.id))
         )
@@ -93,19 +168,37 @@ export function scope(d, u) {
         }
         return l
       }),
-    classes,
+    // Students get the meeting link when the class opens.
+    classes: S
+      ? classes.map((c) => (joinable(c) ? c : { ...c, url: undefined, linked: !!c.url }))
+      : classes,
     tasks: S
-      ? tasks.map((t) => ({
-          ...t,
-          questions: work.some((w) => w.task === t.id)
-            ? t.questions?.map((q) => fields(q, 'text type options'))
-            : undefined,
-        }))
+      ? tasks.map((t) => {
+          if (work.some((w) => w.task === t.id))
+            return { ...t, questions: t.questions?.map((q) => fields(q, 'text type options')) }
+          // Work that has not been started opens after its videos and PDFs are done.
+          const locked = remaining(d, u.id, t)
+          if (Object.values(locked).some(Boolean))
+            return {
+              ...fields(
+                t,
+                'id type category title course module due targets minutes limit pass created',
+              ),
+              locked,
+            }
+          return { ...t, questions: undefined }
+        })
       : tasks,
     work,
     progress,
     attendance: d.attendance.filter((r) => user(r.user) && (!r.session || get(classes, r.session))),
-    certs: d.certs.filter((c) => A || (c.user === u.id && c.status === 'Approved')),
+    // Tutors also see the certificates of their own students, to approve them.
+    certs: d.certs.filter(
+      (c) =>
+        A ||
+        (c.user === u.id && c.status === 'Approved') ||
+        (T && c.user !== u.id && user(c.user) && course(c.course)),
+    ),
     news: d.news.filter((n) => A || n.author === u.id || n.targets.includes(u.id)).map(audience),
     reads: d.reads.filter((x) => x.user === u.id),
     log: d.log.filter((x) => A || (x.user === u.id && x.action === 'Study')).slice(-1000),
@@ -160,6 +253,7 @@ export function automatic(d) {
       (100 * list.filter((l) => p.done.includes(l.id)).length) / list.length < c.threshold
     )
       continue
+    if (examsLeft(d, p.user, p.course).length) continue
     if (
       att.length &&
       (100 * att.filter((a) => ['Present', 'Late'].includes(a.status)).length) / att.length <

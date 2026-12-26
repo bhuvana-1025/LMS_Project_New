@@ -1,5 +1,15 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
   "buildCommand": "npm run build",
   "outputDirectory": "dist/client",
-  "functions": { "api/index.js": { "includeFiles": "server/schema.sql", "maxDuration": 60 } }
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "server/schema.sql",
+      "maxDuration": 60
+    }
+  },
+  "regions": [
+    "bom1"
+  ]
 }

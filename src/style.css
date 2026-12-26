@@ -329,8 +329,7 @@ header {
 .sectionhead,
 .title,
 .search,
-.pager,
-.speed {
+.pager {
   display: flex;
   align-items: center;
 }
@@ -1081,12 +1080,7 @@ main {
 .actions,
 .tools,
 .end,
-.speed {
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.end,
-.speed {
+.end {
   justify-content: flex-end;
 }
 .tools {
@@ -1433,10 +1427,6 @@ tr:hover td {
   aspect-ratio: 16/9;
   max-height: 63dvh;
 }
-.speed select {
-  padding-top: 5px;
-  padding-bottom: 5px;
-}
 .notes {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1499,12 +1489,6 @@ tr:hover td {
 .authart p {
   color: #e3e3fd;
 }
-.login,
-.verify {
-  display: grid;
-  place-items: center;
-  padding: 36px;
-}
 .login > div {
   width: min(100%, 420px);
 }
@@ -1516,6 +1500,57 @@ tr:hover td {
   display: grid;
   gap: 16px;
   margin: 20px 0;
+}
+.login p {
+  font-size: 0.88rem;
+  margin-top: 13px;
+}
+.login .notice {
+  margin: 0;
+  color: #c33051;
+}
+[data-theme='dark'] .login .notice {
+  color: #ff9db1;
+}
+.login .tabs label {
+  position: relative;
+  display: block;
+  flex: 1;
+  padding: 8px 10px;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.login .tabs input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.login .tabs label:has(:focus-visible) {
+  outline: 2px solid var(--violet);
+}
+.secret {
+  position: relative;
+}
+.secret input {
+  width: 100%;
+  padding-right: 48px;
+}
+.secret button {
+  position: absolute;
+  inset: 0 6px 0 auto;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  color: var(--muted);
+}
+.login,
+.verify {
+  display: grid;
+  place-items: center;
+  padding: 36px;
 }
 .tabs {
   display: flex;
@@ -1531,16 +1566,119 @@ tr:hover td {
   font-weight: 600;
   border-radius: 9px;
 }
+.coursetabs {
+  overflow-x: auto;
+  margin: 18px 0;
+}
+.coursetabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.coursetabs i {
+  font-style: normal;
+  font-size: 0.75rem;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--soft);
+  color: var(--violet);
+}
+.addrow {
+  margin-bottom: 14px;
+}
+.lockednote {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lockednote svg {
+  flex-shrink: 0;
+  color: var(--violet);
+}
+.courseteam {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-top: 14px;
+}
+.coursepick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.coursepick legend {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+.coursepick label {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.coursepick label:has(:checked) {
+  border-color: var(--violet);
+  background: var(--soft);
+}
+.coursepick .off {
+  opacity: 0.55;
+  background: var(--bg);
+  cursor: not-allowed;
+}
+.coursepick input {
+  margin-top: 4px;
+}
+.coursepick small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+.coursecell {
+  display: grid;
+  gap: 6px;
+  min-width: 130px;
+  justify-items: start;
+}
+.coursecell .meter {
+  width: 100%;
+}
+.fields .first {
+  order: -1;
+}
+.lockednote .btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.btn.small {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.nextstep {
+  margin-top: 14px;
+}
+.back {
+  margin-bottom: 10px;
+}
+.block {
+  display: block;
+  margin-top: 6px;
+}
 .tabs .on {
   background: var(--panel);
   color: var(--violet);
 }
-.login p {
-  font-size: 0.88rem;
-  margin-top: 13px;
-}
 .verify {
   min-height: 100dvh;
+}
+.lines {
+  white-space: pre-line;
 }
 .verify .panel {
   padding: 36px;
@@ -1904,6 +2042,7 @@ tr:hover td {
   }
   .auth {
     grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
   }
   .authart {
     padding: 20px;
@@ -1933,4 +2072,37 @@ tr:hover td {
     animation: none !important;
     transition: none !important;
   }
+}
+.logbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0;
+}
+.logbar .tools {
+  padding: 0;
+}
+.problem {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow: auto;
+}
+.todayclass {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: var(--gap);
+  border-left: 4px solid var(--violet);
+}
+.todayclass > div {
+  flex: 1;
+  min-width: 200px;
+}
+.todayclass h2,
+.todayclass p {
+  margin: 2px 0;
 }

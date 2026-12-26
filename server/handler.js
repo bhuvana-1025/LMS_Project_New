@@ -1,6 +1,7 @@
 import { sample, empty, collections, demoLogins } from './seed.js'
-import { check, valid, get, uid, scope, now } from './access.js'
+import { check, valid, get, uid, scope, now, fields } from './access.js'
 import { mutate, expire, canRead } from './actions.js'
+import { legacyPerson, mergeLegacy, copyStudents, copyAccounts } from './legacy.js'
 const enc = new TextEncoder()
 const hex = (buffer) =>
   Array.from(new Uint8Array(buffer), (i) => i.toString(16).padStart(2, '0')).join('')
@@ -14,6 +15,10 @@ async function pb(password, salt, iterations) {
       256,
     ),
   )
+}
+export async function hashPassword(value, n = 600000) {
+  const salt = uid()
+  return n + ':' + salt + ':' + (await pb(value, salt, n))
 }
 async function verify(password, stored) {
   const [n, salt, expected] = stored.split(':')
@@ -56,7 +61,46 @@ function unpack(rows) {
   for (let { id, data } of rows) d[id.split(':')[0]].push(JSON.parse(data))
   return d
 }
+// Two saves can meet. The later one starts again with the newest data, so nobody has to retry.
 export async function handle(req, io) {
+  const body = req.method === 'POST' ? await req.arrayBuffer().catch(() => new ArrayBuffer(0)) : null
+  const copy = {
+    url: req.url,
+    method: req.method,
+    headers: req.headers,
+    json: async () => JSON.parse(new TextDecoder().decode(body)),
+    arrayBuffer: async () => body,
+  }
+  for (let turn = 1; ; turn++) {
+    const response = await respond(copy, io)
+    if (response.status !== 409 || turn === 12) {
+      if (copy.problem) await note(copy, io)
+      return response
+    }
+    copy.problem = null
+    await new Promise((done) => setTimeout(done, Math.random() * Math.min(60 * turn, 400)))
+  }
+}
+// Records a problem for the Admin. Form values and passwords are never recorded.
+async function note(req, io) {
+  const cut = (v, n) => (v == null ? null : String(v).slice(0, n)),
+    { person, problem } = req
+  await io.problems
+    ?.add({
+      id: uid(),
+      kind: problem.status >= 500 || problem.status === 409 ? 'App error' : 'Message',
+      person: person?.id || null,
+      role: person?.role || null,
+      page: cut(problem.page || req.headers.get('x-page') || 'Login', 60),
+      action: cut(problem.action || new URL(req.url).searchParams.get('op'), 60),
+      message: cut(problem.message, 500),
+      detail: cut(problem.detail, 3000),
+      status: problem.status,
+      browser: cut(req.headers.get('user-agent'), 300),
+    })
+    .catch((e) => console.error('The problem log could not be saved: ' + e.message))
+}
+async function respond(req, io) {
   try {
     let url = new URL(req.url),
       q = url.searchParams
@@ -68,12 +112,11 @@ export async function handle(req, io) {
         typeof value === 'string' && value.length >= 10 && value.length <= 128,
         'Use a password of 10–128 characters.',
       )
-      let salt = uid(),
-        n = io.demo ? 100000 : 600000
-      return n + ':' + salt + ':' + (await pb(value, salt, n))
+      return hashPassword(value, io.demo ? 100000 : 600000)
     }
     const readOnly = ['state', 'verify', 'file', 'demo'].includes(path)
-    if (path === 'demo') return json({ demo: io.demo })
+    const mode = { demo: io.demo, legacy: !!io.legacy }
+    if (path === 'demo') return json(mode)
     if (!readOnly)
       check(
         req.method === 'POST' &&
@@ -146,9 +189,13 @@ export async function handle(req, io) {
     const before = snapshot(d)
     if (d.settings.length && io.demo !== Boolean(d.settings[0].demo))
       return json({ error: 'Demo and production must use different databases.' }, 503)
-    if (!d.people.length) {
+    if (!d.people.length && !d.settings.length) {
       if (io.demo) d = sample(await hash('Learn@2026!'))
-      else {
+      else if (io.legacy && !io.admin?.password) {
+        // Accounts come from the previous LMS, so start without a local administrator.
+        d = sample(null, {})
+        d.people = []
+      } else {
         check(
           io.admin?.username && io.admin?.password && io.admin?.email,
           'Administrator setup is required.',
@@ -212,18 +259,15 @@ export async function handle(req, io) {
         d.attempts.push(attempt)
       }
       attempt.count++
-      let person = d.people.find((r) => r.username === who && r.active)
+      let person = d.people.find((r) => r.username === who && r.active && !r.legacy)
       if (path === 'forgot') {
+        let mail
         if (person) {
           const secret = uid() + uid()
           d.resets = d.resets.filter((r) => r.user !== person.id && r.until > Date.now())
           d.resets.push({ id: await digest(secret), user: person.id, until: Date.now() + 1800000 })
           if (io.send)
-            await io.send(
-              person.email,
-              'Reset your Edu Connect password',
-              io.origin + '/?reset=' + secret,
-            )
+            mail = [person.email, 'Reset your Edu Connect password', io.origin + '/?reset=' + secret]
           else
             d.news.push({
               id: uid(),
@@ -238,6 +282,7 @@ export async function handle(req, io) {
             })
         }
         await save()
+        if (mail) await io.send(...mail)
         return json({
           message: io.send
             ? 'If the account exists, check your email.'
@@ -253,17 +298,56 @@ export async function handle(req, io) {
         await save()
         return json({ message: 'Password updated. Sign in to continue.' })
       }
-      const ok = await verify(String(p.password || ''), person?.password || d.people[0].password)
+      let ok
+      if (!person && io.legacy && ['Student', 'Tutor', 'Admin'].includes(p.role)) {
+        const found = await io.legacy.login(
+          String(p.username || '').trim(),
+          String(p.password || ''),
+          p.role,
+        )
+        if (found && !d.people.some((r) => r.account === found.id)) {
+          check(
+            found.role !== 'Student' || found.user_status === 'Enrolled',
+            'Your account is not enrolled yet. Please contact your tutor or administrator.',
+          )
+          person = get(d.people, 'legacy-' + found.id)
+          if (!person) {
+            person = legacyPerson(found)
+            d.people.push(person)
+          }
+          person.role = found.role
+          ok = person.active
+        }
+      } else
+        ok = await verify(
+          String(p.password || ''),
+          person?.password || d.people.find((r) => r.password)?.password || '1:none:none',
+        )
       if (!(
         ok &&
         person &&
+        (person.legacy || person.password) &&
         person.role === p.role &&
         (person.role !== 'Student' ||
+          (p.number === undefined && p.college === undefined) ||
           (person.number === p.number?.trim() &&
             get(d.colleges, person.college)?.name.toLowerCase() === p.college?.trim().toLowerCase()))
       )) {
         await save()
-        return json({ error: 'Check your portal, login details and account status.' }, 401)
+        const message = 'Check your portal, login details and account status.'
+        req.person = person
+        req.problem = {
+          status: 401,
+          message,
+          detail: person
+            ? !ok
+              ? 'Wrong password.'
+              : person.role !== p.role
+                ? 'This account is ' + person.role + ', but ' + p.role + ' was chosen.'
+                : 'The register number or college did not match.'
+            : 'No active account has this username.',
+        }
+        return json({ error: message }, 401)
       }
       d.attempts = d.attempts.filter((x) => x.id !== aid)
       const raw = uid() + uid()
@@ -276,14 +360,24 @@ export async function handle(req, io) {
       d.log.push({ id: uid(), user: person.id, action: 'Sign in', created: now() })
       expire(d)
       await save()
-      return json({ ...scope(d, person), demo: io.demo }, 200, setCookie(raw))
+      return json({ ...scope(d, person), ...mode }, 200, setCookie(raw))
     }
     if (path === 'logout') {
       d.tokens = d.tokens.filter((s) => s.id !== key)
       await save()
       return json({}, 200, setCookie('', 0))
     }
-    if (!u?.active) return json({ error: 'Please sign in.', demo: io.demo }, 401)
+    if (!u?.active) return json({ error: 'Please sign in.', ...mode }, 401)
+    req.person = u
+    if (path === 'problems') {
+      check(u.role === 'Admin')
+      return json({ problems: (await io.problems?.list()) || [] })
+    }
+    // A problem that happened in the browser, such as a page that could not open.
+    if (path === 'problem') {
+      req.problem = { ...fields(p, 'page action message detail'), status: 500 }
+      return json({})
+    }
     if (path === 'file') {
       const f = get(d.files, q.get('id'))
       check(f?.ready && canRead(scope(d, u), f.id))
@@ -304,7 +398,11 @@ export async function handle(req, io) {
           encodeURIComponent(f.name),
         'cache-control': 'private, no-store',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; sandbox",
+        // Browsers cannot show a PDF inside a sandbox. Other files stay sandboxed.
+        'content-security-policy':
+          f.type === 'application/pdf'
+            ? "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'"
+            : "default-src 'none'; sandbox",
       }
       if (range) headers['content-range'] = 'bytes ' + start + '-' + end + '/' + f.size
       let pos = start
@@ -354,7 +452,9 @@ export async function handle(req, io) {
     }
     expire(d)
     if (path === 'state') reminders(d)
+    let summary, warning
     if (path === 'password') {
+      check(!u.legacy, 'This password is managed in the previous LMS. Change it there.', 400)
       check(await verify(p.current, u.password), 'Current password is incorrect.')
       u.password = await hash(p.password)
       d.tokens = d.tokens.filter((t) => t.user !== u.id || t.id === key)
@@ -362,12 +462,39 @@ export async function handle(req, io) {
     } else if (path === 'remind') {
       check(u.role === 'Admin')
       reminders(d)
-    } else if (path !== 'state') await mutate(d, u, path, p, hash)
+    } else if (path === 'legacy') {
+      check(u.role === 'Admin' && io.legacy)
+      summary = mergeLegacy(d, await io.legacy.read(), u.id)
+    } else if (path !== 'state') {
+      const leaving = path === 'remove' && p.kind === 'people' && get(d.people, p.id)?.account
+      await mutate(d, u, path, p, hash)
+      if (io.legacy && leaving)
+        await io.legacy.removeAccount(leaving).catch((e) => {
+          warning = 'The account was deleted here but is still in the old login table. ' + e.message
+        })
+    }
+    if (io.legacy && ['people', 'import', 'assign', 'profile', 'legacy'].includes(path)) {
+      const result = await copyStudents(d, io.legacy, path === 'profile' ? [u.id] : [p.id])
+      const accounts = path === 'profile' ? '' : await copyAccounts(d, io.legacy)
+      warning = [accounts, result.warning].filter(Boolean).join('\n') || undefined
+      if (summary) summary.copied = result.copied
+    }
+    // The activity log shows the page where each change was made.
+    const page = req.headers.get('x-page')
+    if (page) for (const l of d.log) if (!before.has('log:' + l.id)) l.page = page.slice(0, 60)
     await save()
-    return json({ ...scope(d, u), demo: io.demo })
+    return json({ ...scope(d, u), ...mode, summary, warning })
   } catch (e) {
-    if (e.code === '23505' || /UNIQUE constraint failed: edu_revisions/.test(e.message))
-      return json({ error: 'Another edit just finished. Retry your change.' }, 409)
+    req.problem = {
+      status: e.status || 500,
+      message: e.status ? e.message : 'The request could not be saved. Try again.',
+      detail: e.status ? null : e.stack || e.message,
+    }
+    if (e.code === '23505' || /UNIQUE constraint failed: edu_revisions/.test(e.message)) {
+      const message = 'The app is very busy. Please try again in a moment.'
+      req.problem = { status: 409, message, detail: 'Saves from several people met 12 times.' }
+      return json({ error: message }, 409)
+    }
     if (!e.status) console.error(e.message)
     return json(
       { error: e.status ? e.message : 'The request could not be saved. Try again.' },

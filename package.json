@@ -7,6 +7,11 @@
     "dev": "node server/dev.js",
     "build": "vite build && node scripts/worker.mjs",
     "start": "node server/dev.js --prod",
+    "move:files": "node scripts/files.js",
+    "reset:students": "node scripts/reset-students.js",
+    "sample": "node scripts/sample.js",
+    "set-admin": "node scripts/admin.js",
+    "move:supabase": "node scripts/move.js",
     "db:generate": "drizzle-kit generate"
   },
   "keywords": [],

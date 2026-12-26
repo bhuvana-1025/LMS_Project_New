@@ -62,6 +62,11 @@ import {
   sorted,
   progress,
   lessons,
+  isDocument,
+  courseTutors,
+  tutorNames,
+  certified,
+  report,
   attend,
   pct,
   average,
@@ -78,11 +83,16 @@ import {
   Table,
   row,
 } from './ui'
+import { CoursePage, DocumentLinks } from './course'
 const art = ['Design', 'Development', 'Analytics', 'Marketing']
 const theme = (c) => Math.max(0, ['c0', 'c1', 'c2', 'c3'].indexOf(c.id))
 function Artwork({ c }) {
-  const t = theme(c)
-  if (c.thumbnail) return <img className="art" src={fileURL(c.thumbnail)} alt="" />
+  const t = theme(c),
+    source = fileURL(c.thumbnail),
+    [missing, fail] = useState('')
+  // Show the built-in picture when the uploaded one no longer exists.
+  if (source && missing !== source)
+    return <img className="art" src={source} alt="" onError={() => fail(source)} />
   return (
     <div className={'art art' + t}>
       <div className="orbits" />
@@ -199,7 +209,7 @@ function LearningChart() {
   )
 }
 function UpNext() {
-  const { d, S, go } = useApp()
+  const { d, m, S, go } = useApp()
   const arr = [
     ...d.classes
       .filter((c) => new Date(c.at).getTime() + 60000 * c.duration > Date.now())
@@ -208,6 +218,7 @@ function UpNext() {
       .filter(
         (t) =>
           new Date(t.due) > new Date() &&
+          !(S && certified(d, m.id, t.course)) &&
           (!S || !d.work.some((w) => w.task === t.id && ['Graded', 'Submitted'].includes(w.status))),
       )
       .map((t) => ({ ...t, at: t.due, where: t.type === 'Quiz' ? 'Quizzes & exams' : 'Assignments' })),
@@ -242,7 +253,7 @@ function UpNext() {
   )
 }
 function LearningHero({ c }) {
-  const { d, modal, go } = useApp()
+  const { d, go } = useApp()
   const p = c && progress(d, c.id)
   return (
     <div className="hero">
@@ -256,17 +267,12 @@ function LearningHero({ c }) {
         <h2>{c?.name || 'Your classroom'}</h2>
         {p?.resume ? (
           <>
-            <p>
-              Lesson {p.resume.order} &nbsp; · &nbsp; {p.resume.title}
-            </p>
+            <p>Next video &nbsp; · &nbsp; {p.resume.title}</p>
             <div className="heroprogress">
               <Meter value={p.percent} />
               <strong>{p.percent}%</strong>
             </div>
-            <button
-              className="btn gold"
-              onClick={() => modal(c.name, <Player course={c.id} start={p.resume.id} />, true)}
-            >
+            <button className="btn gold" onClick={() => go('Courses', c.id)}>
               <Play size={15} fill="currentColor" />
               Resume lesson
             </button>
@@ -281,23 +287,31 @@ function LearningHero({ c }) {
   )
 }
 function CourseCard({ c }) {
-  const { d, S, A, modal, remove } = useApp(),
+  const { d, m, S, A, modal, remove, go } = useApp(),
     p = progress(d, c.id)
-  const open = () => modal(c.name, <Player course={c.id} start={p.resume?.id} />, true)
-  const tutors = d.people.filter((x) => x.role === 'Tutor' && x.courses?.includes(c.id))
+  const count = (kind) =>
+    d.tasks.filter((t) => t.course === c.id && (t.category || t.type) === kind).length
+  const tutors = courseTutors(d, c.id, S ? m : null),
+    completed = S && certified(d, m.id, c.id),
+    past = completed && m.history?.find((h) => h.course === c.id)?.tutor
   return (
     <article className="panel coursecard">
-      <button className="coursebutton" onClick={open}>
+      <button className="coursebutton" onClick={() => go('Courses', c.id)}>
         <Artwork c={c} />
         <div className="cardbody">
           <h3>{c.name}</h3>
-          <small>{tutors[0]?.name || 'NextGen Learners'}</small>
+          <small>{past ? 'Tutor: ' + past : tutorNames(tutors)}</small>
+          {completed && (
+            <p>
+              <Badge>Completed</Badge>
+            </p>
+          )}
           {S ? (
             <>
               <Meter value={p.percent} />
               <div className="count">
                 <span>
-                  {p.n} of {p.total} lessons
+                  {p.n} of {p.total} materials
                 </span>
                 <b>{p.percent}%</b>
               </div>
@@ -305,16 +319,24 @@ function CourseCard({ c }) {
           ) : (
             <div className="count">
               <Badge>{c.status}</Badge>
-              <span>{p.total} lessons</span>
+              <span>{p.total} materials</span>
             </div>
           )}
+          <small className="block">
+            Assignments {count('Assignment')} · Quizzes {count('Quiz')} · Exams {count('Exam')}
+          </small>
         </div>
       </button>
       {A && (
         <div className="actions bottom">
-          <button className="link" onClick={() => modal('Edit course', <CourseForm c={c} />)}>
-            Edit course
+          <button className="link" onClick={() => go('Courses', c.id)}>
+            Manage content
           </button>
+          <IconBtn
+            label="Edit course"
+            icon={Edit3}
+            onClick={() => modal('Edit course', <CourseForm c={c} />)}
+          />
           <IconBtn label="Delete course" icon={Trash2} onClick={() => remove('courses', c.id)} />
         </div>
       )}
@@ -432,12 +454,51 @@ function Staff() {
     </>
   )
 }
+// The current course first, then the completed ones.
+function StudentCourses({ courses }) {
+  const { d, m } = useApp(),
+    completed = courses.filter((c) => certified(d, m.id, c.id)),
+    current = courses.filter((c) => !completed.includes(c))
+  return (
+    <>
+      <div className="sectionhead">
+        <h2>Current course</h2>
+      </div>
+      <div className="cards">
+        {current.map((c) => (
+          <CourseCard key={c.id} c={c} />
+        ))}
+        {!current.length && (
+          <Empty
+            text={
+              completed.length
+                ? 'Course completed. Your next course will appear here when it is assigned.'
+                : 'No course assigned yet.'
+            }
+          />
+        )}
+      </div>
+      {completed.length > 0 && (
+        <>
+          <div className="sectionhead spaced">
+            <h2>Completed courses</h2>
+          </div>
+          <div className="cards">
+            {completed.map((c) => (
+              <CourseCard key={c.id} c={c} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  )
+}
 export function Home() {
   const { d, S, T, m, go } = useApp()
   const courses = [...d.courses].sort((a, b) =>
     String(progress(d, b.id).updated || '').localeCompare(progress(d, a.id).updated || ''),
   )
-  let c = courses.find((c) => progress(d, c.id).percent < 100) || courses[0]
+  let c = courses.find((c) => !certified(d, m.id, c.id)) || courses[0]
   return (
     <>
       <Title
@@ -455,6 +516,7 @@ export function Home() {
           {date(new Date(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
         </button>
       </Title>
+      <TodayClasses />
       {S ? (
         <>
           <div className="homegrid top">
@@ -463,18 +525,7 @@ export function Home() {
           </div>
           <div className="homegrid lower">
             <div>
-              <div className="sectionhead">
-                <h2>My courses</h2>
-                <button className="link" onClick={() => go('Courses')}>
-                  View all <ChevronRight size={16} />
-                </button>
-              </div>
-              <div className="cards">
-                {courses.slice(0, 3).map((c) => (
-                  <CourseCard key={c.id} c={c} />
-                ))}
-                {!courses.length && <Empty text="No courses assigned yet." />}
-              </div>
+              <StudentCourses courses={courses} />
               <div className="sectionhead spaced">
                 <h2>My progress</h2>
                 <button className="link" onClick={() => go('Reports')}>
@@ -515,7 +566,7 @@ export function Home() {
     </>
   )
 }
-function CourseForm({ c }) {
+export function CourseForm({ c }) {
   const { act } = useApp()
   return (
     <Form
@@ -534,41 +585,56 @@ function CourseForm({ c }) {
     />
   )
 }
-function LessonForm({ course, l }) {
+export function LessonForm({ course, l, document, pick }) {
   const { d, act } = useApp()
+  // The next free position. Students see videos in this order.
+  const next = (c) => 1 + Math.max(0, ...lessons(d, c).map((x) => +x.order))
   return (
     <Form
-      initial={
-        l || {
-          course,
-          order: 1 + Math.max(0, ...lessons(d, course).map((l) => +l.order)),
-          download: true,
-        }
-      }
+      initial={l || { course, download: true, kind: document ? 'Document' : 'Video' }}
       fields={[
-        ['title', 'Lesson title'],
-        ['order', 'Lesson number', 'number', { min: 1 }],
-        ['chapter', 'Chapter'],
+        pick && ['course', 'Course', 'select', one(d.courses)],
+        ['title', document ? 'PDF title' : 'Video title'],
         ['module', 'Module'],
-        ['description', 'Lesson notes', 'textarea'],
-        ['video', 'Upload video', 'file', 'video/mp4,video/webm', true],
-        ['url', 'YouTube or HTTPS video link', 'url', {}, true, true],
-        [
-          'attachment',
-          'Study material',
-          'file',
-          '.pdf,.docx,.doc,.pptx,.ppt,.zip,.xlsx,.csv,.txt,.jpg,.png',
-          true,
-        ],
-        ['download', 'Allow resource download', 'checkbox'],
-      ]}
-      onSave={(v) => act('lessons', { ...v, order: +v.order }, 'Lesson saved')}
+        ...(document
+          ? [
+              [
+                'attachment',
+                'Upload PDF or file',
+                'file',
+                '.pdf,.docx,.doc,.pptx,.ppt,.zip,.xlsx,.csv,.txt,.jpg,.png',
+                true,
+              ],
+              ['url', 'Or HTTPS link to the file', 'url', {}, true, true],
+              ['description', 'Notes', 'textarea', {}, true],
+            ]
+          : [
+              l && ['order', 'Position in course', 'number', { min: 1 }],
+              ['video', 'Upload video', 'file', 'video/mp4,video/webm', true],
+              ['url', 'Or YouTube / HTTPS video link', 'url', {}, true, true],
+              ['description', 'Lesson notes', 'textarea', {}, true],
+              [
+                'attachment',
+                'Handout for this video',
+                'file',
+                '.pdf,.docx,.doc,.pptx,.ppt,.zip,.xlsx,.csv,.txt,.jpg,.png',
+                true,
+              ],
+              ['download', 'Allow handout download', 'checkbox'],
+            ]),
+      ].filter(Boolean)}
+      submit={l ? 'Save changes' : document ? 'Add PDF' : 'Add video'}
+      onSave={(v) =>
+        act(
+          'lessons',
+          { ...v, order: +v.order || next(v.course) },
+          document ? 'PDF saved' : 'Video saved',
+        )
+      }
     />
   )
 }
-export function Media({ file, url, position = 0, onTime, onDone }) {
-  const [speed, set] = useState('1'),
-    ref = useRef()
+export function Media({ file, url, position = 0, onTime, onDone, onFail }) {
   let yt = url?.match(
     /(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/,
   )
@@ -583,40 +649,40 @@ export function Media({ file, url, position = 0, onTime, onDone }) {
     )
   if (!file && !url?.startsWith('https://')) return null
   return (
-    <>
-      <video
-        className="video"
-        controls
-        playsInline
-        ref={ref}
-        src={fileURL(file) || url}
-        onLoadedMetadata={(e) => {
-          e.target.currentTime = position
-        }}
-        onTimeUpdate={(e) => onTime?.(e.target.currentTime)}
-        onEnded={onDone}
-      />
-      <div className="speed">
-        <small>Playback</small>
-        <Select
-          value={speed}
-          onChange={(x) => {
-            set(x)
-            ref.current.playbackRate = +x
-          }}
-          options={['0.5', '0.75', '1', '1.25', '1.5', '2'].map((x) => [x, x + '×'])}
-        />
-      </div>
-    </>
+    <video
+      className="video"
+      controls
+      controlsList="noplaybackrate"
+      playsInline
+      // Every video plays at normal speed.
+      onRateChange={(e) => {
+        if (e.target.playbackRate !== 1) e.target.playbackRate = 1
+      }}
+      src={fileURL(file) || url}
+      onLoadedMetadata={(e) => {
+        e.target.currentTime = position
+      }}
+      onTimeUpdate={(e) => onTime?.(e.target.currentTime, e.target.duration)}
+      onEnded={onDone}
+      onError={(e) => {
+        report(
+          'A video could not be played.',
+          (file?.name || url) + ' · ' + (e.target.error?.message || 'code ' + e.target.error?.code),
+          'play video',
+        )
+        onFail?.(e)
+      }}
+    />
   )
 }
-function Player({ course, start }) {
+export function Player({ course, start }) {
   const { d, S, A, modal, act, remove } = useApp(),
     c = get(d.courses, course),
-    ls = lessons(d, course),
+    ls = lessons(d, course).filter((l) => !isDocument(l)),
     p = progress(d, course)
-  const [id, select] = useState(start || ls[0]?.id)
-  const l = get(ls, id),
+  const [id, select] = useState(start || ls[0]?.id),
+    [watched, watch] = useState('')
+  const l = get(ls, id) || ls[0],
     pos = useRef(0),
     since = useRef(Date.now())
   useEffect(() => {
@@ -638,6 +704,9 @@ function Player({ course, start }) {
     let el = document.querySelector('.curriculum .chosen')
     if (el) el.parentElement.scrollTop = Math.max(0, el.offsetTop - el.parentElement.offsetTop - 100)
   }, [id])
+  // YouTube does not report progress to this page, so those videos are completed by the student.
+  const plays = l && (l.video || (l.url && !/youtu\.?be/.test(l.url))),
+    ready = !plays || watched === l.id || p.done.includes(l.id)
   const finish = async (advance) => {
     let result = await act(
       'progress',
@@ -653,15 +722,12 @@ function Player({ course, start }) {
   return (
     <div className="player">
       <div>
-        <p>{c.description}</p>
-        <small>
-          {c.duration} · {c.objectives}
-        </small>
+        <small>{[c.duration, c.objectives].filter(Boolean).join(' · ')}</small>
         {l && !l.locked && (
           <div className="stack spaced" key={id}>
             <div>
               <small>
-                {l.chapter} · {l.module}
+                {[l.chapter, l.module].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ')}
               </small>
               <h2>{l.title}</h2>
             </div>
@@ -669,27 +735,35 @@ function Player({ course, start }) {
               file={l.video}
               url={l.url}
               position={p.positions[id]}
-              onTime={(x) => (pos.current = x)}
+              onTime={(x, length) => {
+                pos.current = x
+                if (length && x >= length * 0.9 && watched !== l.id) watch(l.id)
+              }}
               onDone={() => S && finish(false)}
+              onFail={() => watch(l.id)}
             />
             <p className="notes">{l.description}</p>
             <div className="actions">
               {(!S || l.download) && <Resource file={l.attachment} />}
               {S && (
-                <button className="btn primary" onClick={() => finish(true)}>
+                <button className="btn primary" disabled={!ready} onClick={() => finish(true)}>
                   <CheckCircle2 />
-                  {p.done.includes(l.id) ? 'Completed' : 'Complete lesson'}
+                  {p.done.includes(l.id)
+                    ? 'Completed'
+                    : ready
+                      ? 'Complete video'
+                      : 'Watch to the end to complete'}
                 </button>
               )}
               {A && (
                 <>
                   <button
                     className="btn"
-                    onClick={() => modal('Edit lesson', <LessonForm l={l} course={course} />)}
+                    onClick={() => modal('Edit video', <LessonForm l={l} course={course} />, true)}
                   >
-                    Edit lesson
+                    Edit video
                   </button>
-                  <IconBtn label="Delete lesson" icon={Trash2} onClick={() => remove('lessons', id)} />
+                  <IconBtn label="Delete video" icon={Trash2} onClick={() => remove('lessons', l.id)} />
                 </>
               )}
             </div>
@@ -698,16 +772,7 @@ function Player({ course, start }) {
       </div>
       <div className="curriculum">
         <div className="sectionhead">
-          <h3>Course content</h3>
-          {A && (
-            <button
-              className="link"
-              onClick={() => modal('Add lesson', <LessonForm course={course} />)}
-            >
-              <Plus />
-              Lesson
-            </button>
-          )}
+          <h3>Videos</h3>
           {S && <small>{p.percent}%</small>}
         </div>
         {ls.map((x, i) => {
@@ -726,41 +791,51 @@ function Player({ course, start }) {
                 onClick={() => select(x.id)}
               >
                 {x.locked ? <Lock /> : p.done.includes(x.id) ? <CheckCircle2 /> : <Play />}
-                {x.order}. {x.title}
+                {i + 1}. {x.title}
               </button>
             </React.Fragment>
           )
         })}
-        {!ls.length && <Empty text="No lessons yet." />}
+        {!ls.length && <Empty text="No videos yet." />}
       </div>
     </div>
   )
 }
 export function Courses() {
-  const { d, A, S, modal, page } = useApp(),
+  const { d, A, S, modal, page, entry, go } = useApp(),
     [q, set] = useState(''),
     [c, filter] = useState('')
   let materials = page === 'Study materials'
+  if (entry) return <CoursePage id={entry} />
   return (
     <>
       <Title
         title={materials ? page : S ? 'My courses' : 'Courses'}
         sub={
           materials
-            ? 'Lesson notes, videos and resources.'
-            : 'Explore course content and learning milestones.'
+            ? 'Videos and PDFs from every course.'
+            : 'Open a course for its videos, PDFs, assignments, quizzes and exams.'
         }
       >
         {A &&
           (materials ? (
-            <button
-              className="btn primary"
-              disabled={!d.courses.length}
-              onClick={() => modal('Add lesson', <LessonForm course={c || d.courses[0]?.id} />)}
-            >
-              <Plus />
-              Add lesson
-            </button>
+            ['Video', 'PDF'].map((kind) => (
+              <button
+                key={kind}
+                className="btn primary"
+                disabled={!d.courses.length}
+                onClick={() =>
+                  modal(
+                    kind === 'PDF' ? 'Add PDF' : 'Add video',
+                    <LessonForm pick course={c} document={kind === 'PDF'} />,
+                    true,
+                  )
+                }
+              >
+                <Plus />
+                {kind === 'PDF' ? 'Add PDF' : 'Add video'}
+              </button>
+            ))
           ) : (
             <button className="btn primary" onClick={() => modal('Create course', <CourseForm />)}>
               <Plus />
@@ -774,25 +849,22 @@ export function Courses() {
           tools={
             <Select placeholder="All courses" value={c} onChange={filter} options={one(d.courses)} />
           }
-          heads={['Lesson', 'Course', 'Module', 'Resources']}
+          heads={['Title', 'Type', 'Course', 'Module', 'Open']}
           rows={d.lessons
             .filter((l) => !l.locked && (!c || l.course === c))
             .sort((a, b) => a.order - b.order)
             .map((l) => [
               l.title,
+              isDocument(l) ? 'PDF' : 'Video',
               name(d.courses, l.course),
               l.module,
-              <div className="actions">
-                <button
-                  className="link"
-                  onClick={() =>
-                    modal(name(d.courses, l.course), <Player course={l.course} start={l.id} />, true)
-                  }
-                >
-                  Open
+              isDocument(l) ? (
+                <DocumentLinks l={l} />
+              ) : (
+                <button className="link" onClick={() => go('Courses', l.course)}>
+                  Open course
                 </button>
-                {(!S || l.download) && <Resource file={l.attachment} />}
-              </div>,
+              ),
             ])}
         />
       ) : (
@@ -800,14 +872,20 @@ export function Courses() {
           <div className="tools">
             <input placeholder="Find a course" value={q} onChange={(e) => set(e.target.value)} />
           </div>
-          <div className="cards catalog">
-            {d.courses
-              .filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))
-              .map((c) => (
-                <CourseCard c={c} key={c.id} />
-              ))}
-          </div>
-          {!d.courses.length && <Empty />}
+          {S ? (
+            <StudentCourses
+              courses={d.courses.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))}
+            />
+          ) : (
+            <div className="cards catalog">
+              {d.courses
+                .filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))
+                .map((c) => (
+                  <CourseCard c={c} key={c.id} />
+                ))}
+            </div>
+          )}
+          {!S && !d.courses.length && <Empty />}
         </>
       )}
     </>
@@ -847,6 +925,7 @@ function Schedule({ c }) {
   return (
     <Form
       initial={{
+        auto: !c,
         ...c,
         at: local(c?.at),
         duration: c?.duration || 60,
@@ -860,18 +939,91 @@ function Schedule({ c }) {
         ['url', 'Meeting link (required for future classes)', 'url', {}, true, true],
         ['description', 'Class notes', 'textarea', {}, true],
         ['recording', 'Class recording', 'file', 'video/mp4,video/webm', true],
-        ...audience(d, v),
+        [
+          'auto',
+          d.me.role === 'Tutor'
+            ? 'Invite all my students in this course, including new ones'
+            : 'Invite every student in this course, including new ones',
+          'checkbox',
+          {},
+          true,
+          true,
+        ],
+        ...(v.auto ? [] : audience(d, v)),
       ]}
-      extra={(v, change) => <SelectAll {...{ v, change }} />}
+      extra={(v, change) => !v.auto && <SelectAll {...{ v, change }} />}
       onSave={(v) =>
         act(
           'classes',
-          { ...v, at: new Date(v.at).toISOString(), targets: targetIds(d, v) },
+          { ...v, at: new Date(v.at).toISOString(), targets: v.auto ? [] : targetIds(d, v) },
           'Class saved',
         )
       }
     />
   )
+}
+const past = (c) => Date.parse(c.at) + 60000 * c.duration < Date.now()
+function startsIn(at) {
+  const n = Math.max(1, Math.ceil((Date.parse(at) - Date.now()) / 60000)),
+    count = (x, word) => x + ' ' + word + (x === 1 ? '' : 's')
+  if (n >= 1440) return 'Starts in ' + count(Math.floor(n / 1440), 'day')
+  return (
+    'Starts in ' +
+    [n >= 60 && count(Math.floor(n / 60), 'hour'), n % 60 > 0 && count(n % 60, 'minute')]
+      .filter(Boolean)
+      .join(' ')
+  )
+}
+// Students get the link 10 minutes before the start. Tutors and the Admin always have it.
+function JoinClass({ c }) {
+  const { S, act } = useApp()
+  if (past(c)) return <Badge>Ended</Badge>
+  if (c.url)
+    return (
+      <a
+        className="btn primary"
+        rel="noreferrer"
+        target="_blank"
+        href={c.url}
+        onClick={() => act('join', { id: c.id }, null, false)}
+      >
+        {S ? 'Join now' : 'Open class'}
+      </a>
+    )
+  return <small>{c.linked ? startsIn(c.at) : 'Link pending'}</small>
+}
+// Classes of today that have not ended yet, at the top of the dashboard.
+function TodayClasses() {
+  const { d, S } = useApp()
+  const list = d.classes
+    .filter((c) => local(c.at).startsWith(today()) && !past(c))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return list.map((c) => {
+    const live = Date.parse(c.at) <= Date.now()
+    return (
+      <section className="panel pad todayclass" key={c.id}>
+        <span className="tile tone0">
+          <Video />
+        </span>
+        <div>
+          <small>{live ? 'Live now' : "Today's class"}</small>
+          <h2>{c.title}</h2>
+          <p>
+            {[
+              name(d.courses, c.course),
+              clock(c.at),
+              c.duration + ' min',
+              S && get(d.people, c.author)?.name,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          {S && c.linked && <small>The Join button opens 10 minutes before the start.</small>}
+        </div>
+        <JoinClass c={c} />
+      </section>
+    )
+  })
 }
 export function Classroom() {
   const { d, S, A, page, modal, remove, tell, act } = useApp(),
@@ -886,7 +1038,6 @@ export function Classroom() {
           (!day || local(c.at).startsWith(day)),
       )
       .sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) * (recorded ? -1 : 1))
-  const past = (c) => Date.parse(c.at) + 60000 * c.duration < Date.now()
   const ordered = recorded ? arr : [...arr.filter((c) => !past(c)), ...arr.filter(past).reverse()]
   return (
     <>
@@ -926,7 +1077,13 @@ export function Classroom() {
           c.title,
           name(d.courses, c.course),
           stamp(c.at),
-          c.duration + ' min' + (!S ? ' · ' + Object.keys(c.joined || {}).length + ' opened link' : ''),
+          c.duration +
+            ' min' +
+            (!S
+              ? ' · ' +
+                Object.keys(c.joined || {}).filter((x) => c.targets.includes(x)).length +
+                ' joined'
+              : ''),
           <div className="actions">
             {c.recording && (
               <button className="link" onClick={() => modal(c.title, <Recording c={c} />, true)}>
@@ -934,22 +1091,7 @@ export function Classroom() {
                 Watch
               </button>
             )}
-            {!recorded &&
-              (past(c) ? (
-                <Badge>Ended</Badge>
-              ) : c.url ? (
-                <a
-                  className="btn primary"
-                  rel="noreferrer"
-                  target="_blank"
-                  href={c.url}
-                  onClick={() => act('join', { id: c.id }, null, false)}
-                >
-                  Join now
-                </a>
-              ) : (
-                <small>Link pending</small>
-              ))}
+            {!recorded && <JoinClass c={c} />}
             {!S && (
               <>
                 <IconBtn

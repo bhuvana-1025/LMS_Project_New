@@ -1,5 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Plus, Trash2, Edit3, Clock, CheckCircle2, BookOpen, Paperclip } from 'lucide-react'
+import {
+  Plus,
+  Trash2,
+  Edit3,
+  Clock,
+  CheckCircle2,
+  BookOpen,
+  Paperclip,
+  LockKeyhole,
+} from 'lucide-react'
 import {
   get,
   one,
@@ -109,75 +118,124 @@ function Builder({ questions, set }) {
     </div>
   )
 }
-function TaskForm({ quiz, t }) {
+const labels = { Assignment: 'assignment', Quiz: 'quiz', Exam: 'exam' }
+const kindOf = (t) => t.category || t.type
+function TaskForm({ kind, t, locked, course }) {
+  const quiz = kind !== 'Assignment'
   const { d, act } = useApp(),
     [qs, set] = useState(t?.questions || [])
   return (
     <Form
       initial={{
         type: quiz ? 'Quiz' : 'Assignment',
-        minutes: 15,
-        limit: 1,
+        category: kind === 'Exam' ? 'Exam' : undefined,
+        minutes: kind === 'Exam' ? 60 : 15,
+        limit: kind === 'Exam' ? 1 : 3,
         pass: 60,
-        course: d.courses[0]?.id,
+        auto: true,
+        course: course || d.courses[0]?.id,
         ...t,
-        due: local(t?.due || Date.now() + 864e5),
+        module: t?.module || (kind === 'Exam' ? 'Final exam' : 'Whole course'),
+        due: local(t?.due || Date.now() + 7 * 864e5),
       }}
       fields={(v) => [
-        ['title', 'Title'],
-        ['course', 'Course', 'select', one(d.courses)],
+        !locked && ['title', 'Title'],
+        !locked && !course && ['course', 'Course', 'select', one(d.courses)],
         ['due', 'Due date', 'datetime-local'],
-        ['module', 'Module or final exam', 'text', {}, true],
-        ['description', 'Instructions', 'textarea'],
-        ['attachment', 'Supporting file', 'file', '.pdf,.docx,.pptx,.zip,.jpg,.png,.xlsx,.txt', true],
-        ...audience(d, v),
+        ...(locked
+          ? []
+          : [
+              ...(kind === 'Exam'
+                ? []
+                : [
+                    [
+                      'module',
+                      'Opens after the student finishes',
+                      'select',
+                      [
+                        ...new Set(
+                          [
+                            'Whole course',
+                            t?.module,
+                            ...d.lessons.filter((l) => l.course === v.course).map((l) => l.module),
+                          ].filter(Boolean),
+                        ),
+                      ].map((x) => [x, x]),
+                    ],
+                  ]),
+              ['description', 'Instructions', 'textarea'],
+              [
+                'attachment',
+                'Supporting file',
+                'file',
+                '.pdf,.docx,.pptx,.zip,.jpg,.png,.xlsx,.txt',
+                true,
+              ],
+            ]),
+        [
+          'auto',
+          'Give to every student in this course, including new ones',
+          'checkbox',
+          {},
+          true,
+          true,
+        ],
+        ...(v.auto ? [] : audience(d, v)),
       ]}
       extra={(v, change) => (
         <>
-          <SelectAll {...{ v, change }} />
+          {!v.auto && <SelectAll {...{ v, change }} />}
+          {locked && (
+            <p className="wide">
+              Students have started this, so only the due date, extra attempts and extra students can
+              change.
+            </p>
+          )}
           {quiz && (
             <>
-              {[
-                ['minutes', 'Minutes'],
-                ['limit', 'Attempts'],
-                ['pass', 'Pass %'],
-              ].map(([k, l]) => (
-                <label key={k}>
-                  {l}
-                  <input
-                    type="number"
-                    min={1}
-                    max={k === 'pass' ? 100 : 1440}
-                    required
-                    value={v[k]}
-                    onChange={(e) => change(k, +e.target.value)}
-                  />
-                </label>
-              ))}
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!!v.random}
-                  onChange={(e) => change('random', e.target.checked)}
-                />
-                Shuffle questions
-              </label>
-              <Builder questions={qs} set={set} />
+              {[!locked && ['minutes', 'Minutes'], ['limit', 'Attempts'], !locked && ['pass', 'Pass %']]
+                .filter(Boolean)
+                .map(([k, l]) => (
+                  <label key={k}>
+                    {l}
+                    <input
+                      type="number"
+                      min={locked && k === 'limit' ? t.limit : 1}
+                      max={k === 'pass' ? 100 : 1440}
+                      required
+                      value={v[k]}
+                      onChange={(e) => change(k, +e.target.value)}
+                    />
+                  </label>
+                ))}
+              {!locked && (
+                <>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!v.random}
+                      onChange={(e) => change('random', e.target.checked)}
+                    />
+                    Shuffle questions
+                  </label>
+                  <Builder questions={qs} set={set} />
+                </>
+              )}
             </>
           )}
         </>
       )}
-      submit={t ? 'Save assessment' : 'Assign to students'}
+      submit={t ? 'Save changes' : 'Create ' + labels[kind]}
       onSave={(v) =>
         act(
           'tasks',
           {
             ...v,
-            targets: targetIds(d, v),
+            targets: v.auto ? [] : targetIds(d, v),
             questions: quiz ? qs : undefined,
             due: new Date(v.due).toISOString(),
           },
-          'Assessment saved',
+          labels[kind][0].toUpperCase() + labels[kind].slice(1) + ' saved',
         )
       }
     />
@@ -399,55 +457,79 @@ function Work({ id }) {
     />
   )
 }
-export function Tasks() {
-  const { d, page, S, A, modal, remove } = useApp()
-  let quiz = page === 'Quizzes & exams',
-    items = sorted(d.tasks).filter((x) => x.type === (quiz ? 'Quiz' : 'Assignment')),
-    word = quiz ? 'quiz' : 'assignment'
-  let edit = (t) => modal((t ? 'Edit ' : 'New ') + word, <TaskForm quiz={quiz} t={t} />, true)
-  if (page === 'Results' || page === 'Evaluations')
-    return (
-      <>
-        <Title title={page} />
-        <Work />
-      </>
-    )
+export const left = (locked) => {
+  const parts = [
+    ['videos', 'video', 'videos'],
+    ['pdfs', 'PDF', 'PDFs'],
+    ['quizzes', 'quiz', 'quizzes'],
+    ['assignments', 'assignment', 'assignments'],
+  ]
+    .filter(([k]) => locked[k])
+    .map(([k, single, many]) => locked[k] + ' ' + (locked[k] === 1 ? single : many))
+  const finish = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0]
+  const wait =
+    locked.unchecked &&
+    'your tutor must check ' +
+      (locked.unchecked === 1 ? 'your assignment' : locked.unchecked + ' assignments')
+  const text = [finish && 'finish ' + finish, wait].filter(Boolean).join(', and ')
+  return text[0].toUpperCase() + text.slice(1)
+}
+export function TaskList({ kind, course }) {
+  const { d, S, A, modal, remove, go } = useApp(),
+    word = labels[kind],
+    items = sorted(d.tasks).filter((t) => kindOf(t) === kind && (!course || t.course === course))
+  const edit = (t, locked) =>
+    modal((t ? 'Edit ' : 'New ') + word, <TaskForm {...{ kind, t, locked, course }} />, true)
+  const waiting = course && items.find((t) => t.locked)
   return (
     <>
-      <Title
-        title={page}
-        sub={
-          S
-            ? 'Review deadlines and submit your work.'
-            : 'Assign to individual students or a full batch.'
-        }
-      >
-        {!S && (
-          <button className="btn primary" onClick={() => edit()}>
+      {waiting && (
+        <div className="panel pad addrow lockednote">
+          <LockKeyhole />
+          <p>
+            <b>{kind === 'Exam' ? 'The exam' : 'Locked work'} opens by itself</b> when you finish{' '}
+            {kind === 'Exam'
+              ? 'all the videos, PDFs and quizzes, and your tutor has checked your assignments.'
+              : 'its videos and PDFs.'}
+          </p>
+        </div>
+      )}
+      {!S && (
+        <div className="end addrow">
+          <button className="btn primary" disabled={!d.courses.length} onClick={() => edit()}>
             <Plus />
             Create {word}
           </button>
-        )}
-      </Title>
+        </div>
+      )}
       <Table
         search
-        heads={['Title', 'Course', 'Due', S ? 'Status' : 'Submissions', 'Actions']}
+        heads={['Title', ...(course ? [] : ['Course']), 'Due', S ? 'Status' : 'Submissions', 'Actions']}
         rows={items.map((t) => {
           let work = d.work.filter((w) => w.task === t.id),
             w = work.at(-1)
           return [
             t.title,
-            name(d.courses, t.course),
+            ...(course ? [] : [name(d.courses, t.course)]),
             stamp(t.due),
             S ? (
-              <Badge>{w?.status || (Date.parse(t.due) < Date.now() ? 'Overdue' : 'Pending')}</Badge>
+              <Badge>
+                {t.locked
+                  ? 'Locked'
+                  : w?.status || (Date.parse(t.due) < Date.now() ? 'Overdue' : 'Pending')}
+              </Badge>
             ) : (
               new Set(work.filter((w) => w.status !== 'In progress').map((w) => w.user)).size +
               ' / ' +
               t.targets.length
             ),
             <div className="actions">
-              {S ? (
+              {t.locked ? (
+                <button className="link" onClick={() => go('Courses', t.course)}>
+                  <LockKeyhole size={16} />
+                  {left(t.locked)}
+                </button>
+              ) : S ? (
                 <button className="btn soft" onClick={() => modal(t.title, <Submission task={t.id} />)}>
                   Open
                 </button>
@@ -469,7 +551,7 @@ export function Tasks() {
                   >
                     Submissions
                   </button>
-                  {!work.length && <IconBtn label="Edit" icon={Edit3} onClick={() => edit(t)} />}
+                  <IconBtn label="Edit" icon={Edit3} onClick={() => edit(t, work.length > 0)} />
                   {A && <IconBtn label="Delete" icon={Trash2} onClick={() => remove('tasks', t.id)} />}
                 </>
               )}
@@ -477,6 +559,39 @@ export function Tasks() {
           ]
         })}
       />
+    </>
+  )
+}
+export function Tasks() {
+  const { page, S } = useApp(),
+    [kind, set] = useState('Quiz')
+  if (page === 'Results' || page === 'Evaluations')
+    return (
+      <>
+        <Title title={page} />
+        <Work />
+      </>
+    )
+  const quiz = page === 'Quizzes & exams'
+  return (
+    <>
+      <Title
+        title={page}
+        sub={S ? 'Review deadlines and submit your work.' : 'Work from every course in one list.'}
+      />
+      {quiz && (
+        <div className="tabs coursetabs">
+          {[
+            ['Quiz', 'Quizzes'],
+            ['Exam', 'Exams'],
+          ].map(([k, label]) => (
+            <button key={k} className={kind === k ? 'on' : ''} onClick={() => set(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <TaskList key={kind} kind={quiz ? kind : 'Assignment'} />
     </>
   )
 }

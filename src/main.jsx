@@ -40,6 +40,9 @@ import {
   ChevronsUpDown,
   Play,
   FileChartColumn,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import {
   Context,
@@ -54,15 +57,20 @@ import {
   sorted,
   stamp,
   date,
+  certified,
+  report,
+  trail,
 } from './ui'
 import { Home, Courses, Classroom, Calendar, Posts } from './learning'
-import { People, Groups, Attendance, Activity, Profile } from './management'
+import { People, Groups, Attendance, Profile } from './management'
+import { Activity } from './log'
+import { Students } from './students'
 import { Tasks } from './tasks'
 import { Certificates, Reports } from './reports'
 import './style.css'
 const defs = {
   Dashboard: [LayoutDashboard, Home],
-  Students: [Users, People],
+  Students: [Users, Students],
   Tutors: [GraduationCap, People],
   Colleges: [School, Groups],
   Batches: [Layers, Groups],
@@ -127,21 +135,26 @@ const demos = {
   Student: { username: 'anil', number: '2026001', college: 'Chennai Institute of Technology' },
 }
 const demoAccount = (role) => ({ role, ...demos[role], password: 'Learn@2026!' })
-function Login({ demo, login, reset }) {
+const portals = ['Student', 'Tutor', 'Admin']
+function Login({ demo, legacy, login, reset }) {
   const [role, choose] = useState('Student'),
     [mode, change] = useState(reset ? 'reset' : 'login'),
     [message, say] = useState(''),
+    [visible, reveal] = useState(false),
     [busy, set] = useState(false)
+  const signing = mode === 'login',
+    filled = signing && demo ? demoAccount(role) : {}
   async function submit(e) {
     e.preventDefault()
     let data = Object.fromEntries(new FormData(e.target))
     set(true)
+    say('')
     try {
-      if (mode === 'login') await login({ ...data, role })
+      if (signing) await login(data)
       else {
         let r = await request(mode, { ...data, secret: reset })
-        say(r.message)
         change('login')
+        say(r.message)
         history.replaceState({}, '', location.pathname)
       }
     } catch (e) {
@@ -162,75 +175,93 @@ function Login({ demo, login, reset }) {
         <div>
           <div className="over">NEXTGEN LEARNERS</div>
           <h1>
-            {mode === 'login'
-              ? 'Welcome back'
-              : mode === 'forgot'
-                ? 'Recover access'
-                : 'Choose a password'}
+            {signing ? 'Welcome back' : mode === 'forgot' ? 'Recover access' : 'Choose a password'}
           </h1>
-          {mode === 'login' && (
-            <div className="tabs">
-              {Object.keys(demos)
-                .reverse()
-                .map((r) => (
-                  <button
-                    className={r === role ? 'on' : ''}
-                    key={r}
-                    onClick={() => {
-                      choose(r)
-                      say('')
-                    }}
-                  >
-                    {r}
-                  </button>
+          <form onSubmit={submit}>
+            {signing && (
+              <div className="tabs" role="radiogroup" aria-label="Sign in as">
+                {portals.map((name) => (
+                  <label key={name} className={name === role ? 'on' : ''}>
+                    <input
+                      type="radio"
+                      name="role"
+                      value={name}
+                      checked={name === role}
+                      onChange={() => {
+                        choose(name)
+                        say('')
+                      }}
+                    />
+                    {name}
+                  </label>
                 ))}
-            </div>
-          )}
-          <form key={mode + role} onSubmit={submit}>
-            {(mode === 'reset'
-              ? ['password']
-              : mode === 'forgot'
-                ? ['username']
-                : role === 'Student'
-                  ? ['college', 'number', 'username', 'password']
-                  : ['username', 'password']
-            ).map((k) => (
-              <label key={k}>
-                {
-                  {
-                    college: 'College name',
-                    number: 'Register number',
-                    username: 'Username',
-                    password: 'Password',
-                  }[k]
-                }
+              </div>
+            )}
+            {mode !== 'reset' && (
+              <label>
+                Username
                 <input
-                  name={k}
+                  key={'username' + (demo ? role : '')}
+                  name="username"
+                  autoComplete="username"
+                  autoCapitalize="none"
                   required
-                  type={k === 'password' ? 'password' : 'text'}
-                  defaultValue={mode === 'login' && demo ? demoAccount(role)[k] || '' : ''}
+                  defaultValue={filled.username || ''}
                 />
               </label>
-            ))}
-            {message && <p>{message}</p>}
+            )}
+            {mode !== 'forgot' && (
+              <div className="field">
+                <label htmlFor="secret">
+                  {signing ? 'Password' : 'New password (10–128 characters)'}
+                </label>
+                <div className="secret">
+                  <input
+                    key={'password' + (demo ? role : '')}
+                    name="password"
+                    id="secret"
+                    autoComplete={signing ? 'current-password' : 'new-password'}
+                    type={visible ? 'text' : 'password'}
+                    required
+                    defaultValue={filled.password || ''}
+                  />
+                  <button
+                    type="button"
+                    aria-label={visible ? 'Hide password' : 'Show password'}
+                    onClick={() => reveal(!visible)}
+                  >
+                    {visible ? <EyeOff /> : <Eye />}
+                  </button>
+                </div>
+              </div>
+            )}
+            {message && (
+              <p className="notice" role="alert">
+                {message}
+              </p>
+            )}
             <button disabled={busy} className="btn primary">
-              {mode === 'login'
-                ? 'Sign in as ' + role
+              {signing
+                ? busy
+                  ? 'Signing in…'
+                  : 'Sign in as ' + role
                 : mode === 'forgot'
                   ? 'Request reset'
                   : 'Change password'}
             </button>
           </form>
-          <button
-            className="link"
-            onClick={() => {
-              say('')
-              change(mode === 'login' ? 'forgot' : 'login')
-            }}
-          >
-            {mode === 'login' ? 'Forgot password?' : 'Back to sign in'}
-          </button>
-          {demo && <p>Demo credentials are filled in. Choose a portal and sign in to explore.</p>}
+          {!(signing && legacy) && (
+            <button
+              className="link"
+              onClick={() => {
+                say('')
+                change(signing ? 'forgot' : 'login')
+              }}
+            >
+              {signing ? 'Forgot password?' : 'Back to sign in'}
+            </button>
+          )}
+          {demo && signing && <p>Demo credentials are filled in for each portal.</p>}
         </div>
       </div>
     </div>
@@ -290,10 +321,41 @@ function Switcher({ login }) {
     </div>
   )
 }
+// One broken page shows this message, and the rest of the app keeps working.
+class Guard extends React.Component {
+  state = { broken: false }
+  static getDerivedStateFromError() {
+    return { broken: true }
+  }
+  componentDidCatch(e, info) {
+    report('The page could not be shown.', (e?.stack || e) + '\n' + info.componentStack, 'open page')
+  }
+  render() {
+    return this.state.broken ? (
+      <div className="panel pad stack">
+        <h2>This page had a problem</h2>
+        <p>It was reported to the Admin. Open another page, or load this one again.</p>
+        <button className="btn primary" onClick={() => location.reload()}>
+          Load again
+        </button>
+      </div>
+    ) : (
+      this.props.children
+    )
+  }
+}
+window.addEventListener('error', (e) => {
+  if (e.error) report('Something on the page failed.', e.error.stack || e.message, 'use page')
+})
+window.addEventListener('unhandledrejection', (e) => {
+  if (!e.reason?.status)
+    report('Something on the page failed.', e.reason?.stack || e.reason, 'use page')
+})
 function App() {
   const [d, set] = useState(null),
-    [demo, setDemo] = useState(false),
+    [{ demo, legacy }, setMode] = useState({}),
     [page, jump] = useState('Dashboard'),
+    [entry, enter] = useState(null),
     [nav, show] = useState(false),
     [box, open] = useState(null),
     [toast, msg] = useState(null),
@@ -313,8 +375,9 @@ function App() {
   }
   const modal = (title, content, wide = false) => open({ title, content, wide })
   const close = () => open(null)
-  const go = (name) => {
+  const go = (name, item = null) => {
     jump(name)
+    enter(item)
     close()
     show(false)
     search('')
@@ -328,25 +391,15 @@ function App() {
       if (n === version.current) set(data)
     } catch (e) {
       if (e.status === 401) {
-        setDemo(e.demo)
-        if (initial && e.demo && !sessionStorage.eduSignedOut) {
-          try {
-            await login(demoAccount('Student'))
-          } catch (err) {
-            if (err.status === 401) set(false)
-            else throw err
-          }
-        } else {
-          close()
-          set(false)
-        }
+        setMode({ demo: e.demo, legacy: e.legacy })
+        close()
+        set(false)
       } else if (initial) error(e.message)
     }
   }
   async function login(data) {
     version.current++
     let value = await request('login', data)
-    sessionStorage.removeItem('eduSignedOut')
     set(value)
     go('Dashboard')
   }
@@ -380,9 +433,13 @@ function App() {
       set(value)
       if (dismiss) close()
       if (message) tell(message)
+      if (value.warning)
+        modal('Saved here, but not copied to the old LMS', <p className="lines">{value.warning}</p>)
       return value
     } catch (e) {
-      tell(e.message, true)
+      // Watch time and quiz answers save in the background, and the next save includes them.
+      const background = op === 'saveAnswers' || (op === 'progress' && !p.done)
+      if (!(background && e.status === 409)) tell(e.message, true)
       if (e.status === 401) refresh()
       return null
     }
@@ -410,6 +467,8 @@ function App() {
       () => act('remove', { kind, id }, 'Record deleted'),
     )
   }
+  trail.page = d ? page : 'Login'
+  trail.signed = !!d
   if (fatal)
     return (
       <div className="loading">
@@ -425,7 +484,7 @@ function App() {
         <LoaderCircle className="spin" /> Opening Edu Connect…
       </div>
     )
-  if (!d) return <Login {...{ demo, login, reset }} />
+  if (!d) return <Login {...{ demo, legacy, login, reset }} />
   let m = d.me,
     R = m.role,
     A = R === 'Admin',
@@ -436,13 +495,15 @@ function App() {
   const pending = d.tasks.filter(
     (t) =>
       t.type === 'Assignment' &&
+      !certified(d, m.id, t.course) &&
       !d.work.some((w) => w.task === t.id && w.status !== 'Resubmit') &&
       new Date(t.due) > new Date(),
   )
+  const toApprove = d.certs.filter((c) => c.status === 'Pending').length
   const [I, Page] = defs[page]
   const options = [
     ...groups.flatMap((g) => g.slice(1).map((x) => [display(x, R), x])),
-    ...d.courses.map((c) => [c.name, 'Courses']),
+    ...d.courses.map((c) => [c.name, 'Courses', c.id]),
     ...d.tasks.map((t) => [t.title, t.type === 'Quiz' ? 'Quizzes & exams' : 'Assignments']),
     ...d.classes.map((c) => [c.title, 'Live classes']),
     ...d.people
@@ -455,8 +516,7 @@ function App() {
     try {
       await request('logout', {})
       version.current++
-      sessionStorage.eduSignedOut = '1'
-      setDemo(d.demo)
+      setMode({ demo: d.demo, legacy: d.legacy })
       set(false)
       go('Dashboard')
     } catch (e) {
@@ -472,6 +532,7 @@ function App() {
         T,
         S,
         page,
+        entry,
         go,
         unread,
         pending,
@@ -502,6 +563,7 @@ function App() {
                       <Icon />
                       {display(x, R)}
                       {S && x === 'Assignments' && pending.length > 0 && <span>{pending.length}</span>}
+                      {!S && x === 'Certificates' && toApprove > 0 && <span>{toApprove}</span>}
                     </button>
                   )
                 })}
@@ -539,7 +601,7 @@ function App() {
                 onFocus={() => searching(true)}
                 onBlur={() => setTimeout(() => searching(false), 200)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && options.length) go(options[0][1])
+                  if (e.key === 'Enter' && options.length) go(options[0][1], options[0][2])
                   if (e.key === 'Escape') ref.current.blur()
                 }}
                 placeholder="Search courses, assignments…"
@@ -547,8 +609,8 @@ function App() {
               <kbd>Ctrl K</kbd>
               {focus && (
                 <div className="results panel">
-                  {options.map(([l, x], i) => (
-                    <button key={i} onClick={() => go(x)}>
+                  {options.map(([l, x, item], i) => (
+                    <button key={i} onClick={() => go(x, item)}>
                       {l}
                     </button>
                   ))}
@@ -581,7 +643,9 @@ function App() {
             </div>
           </header>
           <main>
-            <Page key={page + m.id} />
+            <Guard key={page + m.id + (entry || '')}>
+              <Page />
+            </Guard>
           </main>
         </div>
       </div>

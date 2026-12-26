@@ -108,7 +108,7 @@ function Preview({ c }) {
   )
 }
 export function Certificates() {
-  const { d, A, modal, act, confirm, tell } = useApp()
+  const { d, A, T, modal, act, confirm, tell } = useApp()
   let list = sorted(d.certs),
     pending = list.filter((c) => c.status === 'Pending')
   const decision = (status, ids) =>
@@ -126,14 +126,16 @@ export function Certificates() {
   return (
     <>
       <Title
-        title={A ? 'Certificates' : 'My certificates'}
+        title={A || T ? 'Certificates' : 'My certificates'}
         sub={
           A
             ? 'Review drafts before making them available to recipients.'
-            : 'Download your verified certificates.'
+            : T
+              ? 'Approve the certificates of your students. Your own certificates are here too.'
+              : 'Download your verified certificates.'
         }
       >
-        {A && (
+        {(A || T) && (
           <>
             {pending.length > 0 && (
               <button
@@ -148,10 +150,12 @@ export function Certificates() {
                 Approve all ({pending.length})
               </button>
             )}
-            <button className="btn primary" onClick={() => modal('Generate certificates', <Draft />)}>
-              <Plus />
-              Generate
-            </button>
+            {A && (
+              <button className="btn primary" onClick={() => modal('Generate certificates', <Draft />)}>
+                <Plus />
+                Generate
+              </button>
+            )}
           </>
         )}
       </Title>
@@ -188,6 +192,11 @@ export function Certificates() {
                   <ShieldCheck />
                 </a>
               </>
+            )}
+            {T && c.status === 'Pending' && (
+              <button className="link" onClick={() => decision('Approved', [c.id])}>
+                Approve
+              </button>
             )}
             {A &&
               (c.status === 'Pending' ? (

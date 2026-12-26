@@ -16,6 +16,45 @@ export const Context = createContext(null),
   useApp = () => useContext(Context)
 export const get = (arr, id) => arr?.find((x) => x.id === id)
 export const name = (arr, id) => get(arr, id)?.name || '—'
+// The tutors of a course. With a student, only the tutors assigned to that student.
+export const courseTutors = (d, course, student) =>
+  d.people.filter(
+    (t) =>
+      t.role === 'Tutor' &&
+      t.courses?.includes(course) &&
+      (!student || (student.courses.includes(course) && student.tutors.includes(t.id))),
+  )
+// The exams of a course that a student has not passed yet. The best attempt counts.
+export const examsLeft = (d, user, course) =>
+  d.tasks.filter(
+    (t) =>
+      t.category === 'Exam' &&
+      t.course === course &&
+      t.targets.includes(user) &&
+      !d.work.some(
+        (w) => w.task === t.id && w.user === user && w.status === 'Graded' && w.score >= t.pass,
+      ),
+  )
+// A course is completed when its completion certificate is approved.
+export const certified = (d, user, course) =>
+  d.certs.some(
+    (c) =>
+      c.user === user &&
+      c.course === course &&
+      c.kind === 'Course Completion' &&
+      c.status === 'Approved',
+  )
+// Matches the server: the furthest unfinished course is current, and any others wait.
+export function currentCourse(d, s) {
+  const done = (id) => d.progress.find((p) => p.user === s.id && p.course === id)?.done.length || 0
+  return s.courses
+    .filter((id) => get(d.courses, id)?.status === 'Published' && !certified(d, s.id, id))
+    .reduce((best, id) => (best === undefined || done(id) > done(best) ? id : best), undefined)
+}
+export const tutorNames = (list) =>
+  list.length
+    ? (list.length === 1 ? 'Tutor: ' : 'Tutors: ') + list.map((t) => t.name).join(', ')
+    : 'Tutor not assigned yet'
 export const one = (arr) => arr.map((x) => [x.id, x.name || x.title])
 export const choices = (a) => a.map((x) => (Array.isArray(x) ? x : [x, x]))
 export const date = (s, options = { day: 'numeric', month: 'short', year: 'numeric' }) =>
@@ -24,7 +63,15 @@ export const clock = (s) =>
   new Date(s)
     .toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
     .toUpperCase()
-export const stamp = (s) => date(s, { day: 'numeric', month: 'short' }) + ' · ' + clock(s)
+// The year is shown only when it is not the current one.
+export const stamp = (s) =>
+  date(s, {
+    day: 'numeric',
+    month: 'short',
+    ...(new Date(s).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+  }) +
+  ' · ' +
+  clock(s)
 export const local = (s) => {
   let t = new Date(s || Date.now())
   return new Date(+t - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
@@ -37,9 +84,11 @@ export const attend = (arr) =>
   pct(arr.filter((x) => ['Present', 'Late'].includes(x.status)).length, arr.length)
 export const lessons = (d, c) =>
   d.lessons.filter((l) => l.course === c).sort((a, b) => a.order - b.order)
+export const isDocument = (l) => l.kind === 'Document'
 export const progress = (d, c, user = d.me.id) => {
   let p = d.progress.find((r) => r.user === user && r.course === c) || { done: [], positions: {} },
     ls = lessons(d, c),
+    videos = ls.filter((l) => !isDocument(l)),
     n = ls.filter((l) => p.done.includes(l.id)).length
   return {
     ...p,
@@ -47,14 +96,14 @@ export const progress = (d, c, user = d.me.id) => {
     total: ls.length,
     percent: pct(n, ls.length),
     resume:
-      ls.find((l) => l.id === p.last && !p.done.includes(l.id) && !l.locked) ||
-      ls.find((l) => !p.done.includes(l.id)) ||
-      ls[0],
+      videos.find((l) => l.id === p.last && !p.done.includes(l.id) && !l.locked) ||
+      videos.find((l) => !p.done.includes(l.id)) ||
+      videos[0],
   }
 }
 export const fileURL = (f) =>
   typeof f === 'string'
-    ? f === '/wireframe.mp4'
+    ? f === '/wireframe.mp4' || f.startsWith('https://')
       ? f
       : ''
     : f?.key
@@ -68,7 +117,50 @@ export const download = (b, n) => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 20000)
 }
+// Sends problems of the browser to the Admin's problem log. The same problem is sent once per visit.
+export const trail = { page: 'Login', signed: false }
+const waiting = [],
+  sent = new Set()
+export function report(message, detail, action) {
+  const key = message + action + trail.page
+  if (sent.has(key) || sent.size > 30) return
+  sent.add(key)
+  waiting.push({ page: trail.page, action, message, detail: String(detail || '').slice(0, 3000) })
+  flush()
+}
+async function flush() {
+  if (!trail.signed) return
+  while (waiting.length) {
+    const item = waiting.shift()
+    try {
+      const r = await fetch('/api?op=problem', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-edu': '1' },
+        body: JSON.stringify(item),
+      })
+      if (r.status === 401) return
+    } catch {
+      // No connection. It is sent with the next request that works.
+      waiting.unshift(item)
+      return
+    }
+  }
+}
 export async function request(op, p, raw = false) {
+  try {
+    const out = await send(op, p, raw)
+    if (waiting.length) flush()
+    return out
+  } catch (e) {
+    // The server records its own answers. This is for no answer at all.
+    if (!e.status) {
+      report('The server did not answer.', e.message, op.split('&')[0])
+      throw Error('The server did not answer. Check the connection and try again.')
+    }
+    throw e
+  }
+}
+async function send(op, p, raw) {
   let r = await fetch(
     '/api?op=' + op,
     p !== undefined
@@ -77,14 +169,19 @@ export async function request(op, p, raw = false) {
           headers: {
             'content-type': raw ? 'application/octet-stream' : 'application/json',
             'x-edu': '1',
+            'x-page': trail.page,
           },
           body: raw ? p : JSON.stringify(p),
         }
-      : { cache: 'no-store' },
+      : { cache: 'no-store', headers: { 'x-page': trail.page } },
   )
   let out = await r.json()
   if (!r.ok)
-    throw Object.assign(Error(out.error || 'Request failed.'), { status: r.status, demo: out.demo })
+    throw Object.assign(Error(out.error || 'Request failed.'), {
+      status: r.status,
+      demo: out.demo,
+      legacy: out.legacy,
+    })
   return out
 }
 export function Brand() {
@@ -294,9 +391,9 @@ export function Badge({ children }) {
           'Joined',
         ].includes(children)
           ? 'green'
-          : ['Revoked', 'Absent', 'Suspended', 'Overdue', 'Failed'].includes(children)
+          : ['Revoked', 'Absent', 'Suspended', 'Overdue', 'Failed', 'App error'].includes(children)
             ? 'red'
-            : ['Pending', 'Submitted', 'Resubmit', 'On Leave'].includes(children)
+            : ['Pending', 'Submitted', 'Resubmit', 'On Leave', 'Message'].includes(children)
               ? 'orange'
               : '')
       }
