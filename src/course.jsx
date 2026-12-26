@@ -111,6 +111,8 @@ function Documents({ course }) {
     />
   )
 }
+// Current students of a course, and those who completed it.
+const inCourse = (p, course) => p.courses.includes(course) || p.past?.includes(course)
 function Roster({ course }) {
   const { d } = useApp()
   return (
@@ -119,15 +121,21 @@ function Roster({ course }) {
       placeholder="Name or register number…"
       heads={['Student', 'Register no.', 'Batch', 'Tutors', 'Progress']}
       rows={d.people
-        .filter((p) => p.role === 'Student' && p.courses.includes(course))
+        .filter((p) => p.role === 'Student' && inCourse(p, course))
         .map((p) => [
           p.name,
           p.number,
           name(d.batches, p.batch),
           courseTutors(d, course, p)
             .map((t) => t.name)
-            .join(', ') || '—',
-          progress(d, course, p.id).percent + '%',
+            .join(', ') ||
+            p.history?.find((h) => h.course === course)?.tutor ||
+            '—',
+          certified(d, p.id, course) ? (
+            <Badge>Completed</Badge>
+          ) : (
+            progress(d, course, p.id).percent + '%'
+          ),
         ])}
     />
   )
@@ -160,13 +168,7 @@ export function CoursePage({ id }) {
     ['Exams', GraduationCap, count('Exam')],
     ...(S
       ? []
-      : [
-          [
-            'Students',
-            Users,
-            d.people.filter((x) => x.role === 'Student' && x.courses.includes(id)).length,
-          ],
-        ]),
+      : [['Students', Users, d.people.filter((x) => x.role === 'Student' && inCourse(x, id)).length]]),
   ]
   const add = (document) =>
     modal(document ? 'Add PDF' : 'Add video', <LessonForm {...{ course: id, document }} />, true)

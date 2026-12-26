@@ -22,6 +22,8 @@ import {
   get,
   courseTutors,
   certified,
+  completions,
+  examMark,
   one,
   name,
   fileURL,
@@ -372,27 +374,29 @@ export function Details({ id }) {
         </p>
       )}
       <h3>Attendance · {attend(d.attendance.filter((a) => a.user === id))}%</h3>
-      <Table
-        heads={['Course', ...(p.role === 'Student' ? ['Tutor', 'Progress'] : ['Sessions completed'])]}
-        rows={p.courses.map((c) => [
-          name(d.courses, c),
-          ...(p.role === 'Student'
-            ? [
-                courseTutors(d, c, p)
-                  .map((t) => t.name)
-                  .join(', ') || 'Not assigned',
-              ]
-            : []),
-          p.role === 'Student'
-            ? progress(d, c, p.id).percent + '%'
-            : d.classes.filter(
-                (x) =>
-                  x.author === p.id &&
-                  x.course === c &&
-                  Date.parse(x.at) + x.duration * 60000 < Date.now(),
-              ).length,
-        ])}
-      />
+      {p.courses.length > 0 && (
+        <Table
+          heads={['Course', ...(p.role === 'Student' ? ['Tutor', 'Progress'] : ['Sessions completed'])]}
+          rows={p.courses.map((c) => [
+            name(d.courses, c),
+            ...(p.role === 'Student'
+              ? [
+                  courseTutors(d, c, p)
+                    .map((t) => t.name)
+                    .join(', ') || 'Not assigned',
+                ]
+              : []),
+            p.role === 'Student'
+              ? progress(d, c, p.id).percent + '%'
+              : d.classes.filter(
+                  (x) =>
+                    x.author === p.id &&
+                    x.course === c &&
+                    Date.parse(x.at) + x.duration * 60000 < Date.now(),
+                ).length,
+          ])}
+        />
+      )}
       {p.role === 'Student' && completed.length > 0 && (
         <>
           <h3>Completed courses</h3>
@@ -430,12 +434,14 @@ export function Details({ id }) {
 }
 export function People() {
   const { d, A, page, modal, act, remove, confirm } = useApp(),
-    [f, set] = useState({})
+    [f, set] = useState({}),
+    [done, show] = useState(false)
   const student = page === 'Students',
     role = student ? 'Student' : 'Tutor'
   const people = d.people.filter(
     (p) =>
       p.role === role &&
+      !p.former &&
       Object.entries(f).every(([k, v]) => !v || (Array.isArray(p[k]) ? p[k].includes(v) : p[k] === v)),
   )
   const filters = [
@@ -455,7 +461,14 @@ export function People() {
   const edit = (p) => modal((p ? 'Edit ' : 'Add ') + role.toLowerCase(), <TutorForm person={p} />, true)
   return (
     <>
-      <Title title={(A ? '' : 'My ') + page} sub={people.length + ' matching accounts'}>
+      <Title
+        title={(A ? '' : 'My ') + page}
+        sub={
+          done && student && !A
+            ? 'Students who completed a course with you.'
+            : people.length + ' matching accounts'
+        }
+      >
         {A && (
           <>
             <button className="btn primary" onClick={() => edit()}>
@@ -465,61 +478,112 @@ export function People() {
           </>
         )}
       </Title>
-      <Filters options={filters} data={f} set={set} />
-      <Table
-        search
-        placeholder="Name, username, ID…"
-        heads={[
-          role,
-          student ? 'Register no.' : 'Tutor ID',
-          student ? 'College' : 'Specialisation',
-          student ? 'Batch' : 'Courses',
-          'Status',
-          'Actions',
-        ]}
-        rows={people.map((p) =>
-          row(
-            [p.name, p.email, p.number, p.username].join(' '),
-            <button className="person" onClick={() => modal(p.name, <Details id={p.id} />)}>
-              <Avatar person={p} />
-              <span>
+      {student && !A && (
+        <div className="tabs coursetabs" role="tablist">
+          {[
+            [
+              false,
+              'Current students',
+              d.people.filter((p) => p.role === 'Student' && !p.former).length,
+            ],
+            [true, 'Completed', completions(d).length],
+          ].map(([key, label, n]) => (
+            <button
+              key={label}
+              role="tab"
+              aria-selected={done === key}
+              className={done === key ? 'on' : ''}
+              onClick={() => show(key)}
+            >
+              {label}
+              <i>{n}</i>
+            </button>
+          ))}
+        </div>
+      )}
+      {done && student && !A ? (
+        <Table
+          search
+          placeholder="Name, course…"
+          heads={['Student', 'Register no.', 'Course', 'Completed', 'Final exam', 'Actions']}
+          rows={completions(d).map(({ c, p }) =>
+            row(
+              [p.name, p.number, name(d.courses, c.course)].join(' '),
+              <button className="person" onClick={() => modal(p.name, <Details id={p.id} />)}>
+                <Avatar person={p} />
                 <b>{p.name}</b>
-                <small>@{p.username}</small>
-              </span>
-            </button>,
-            p.number,
-            student ? name(d.colleges, p.college) : p.specialisation,
-            student ? name(d.batches, p.batch) : p.courses.length,
-            <Badge>{p.active ? 'Active' : 'Suspended'}</Badge>,
-            <div className="actions">
+              </button>,
+              p.number,
+              name(d.courses, c.course),
+              date(c.issued),
+              examMark(d, p.id, c.course),
               <IconBtn
                 icon={Eye}
                 label="Profile"
                 onClick={() => modal(p.name, <Details id={p.id} />)}
-              />
-              {A && (
-                <>
-                  <IconBtn icon={Edit3} label="Edit" onClick={() => edit(p)} />
+              />,
+            ),
+          )}
+        />
+      ) : (
+        <>
+          <Filters options={filters} data={f} set={set} />
+          <Table
+            search
+            placeholder="Name, username, ID…"
+            heads={[
+              role,
+              student ? 'Register no.' : 'Tutor ID',
+              student ? 'College' : 'Specialisation',
+              student ? 'Batch' : 'Courses',
+              'Status',
+              'Actions',
+            ]}
+            rows={people.map((p) =>
+              row(
+                [p.name, p.email, p.number, p.username].join(' '),
+                <button className="person" onClick={() => modal(p.name, <Details id={p.id} />)}>
+                  <Avatar person={p} />
+                  <span>
+                    <b>{p.name}</b>
+                    <small>@{p.username}</small>
+                  </span>
+                </button>,
+                p.number,
+                student ? name(d.colleges, p.college) : p.specialisation,
+                student ? name(d.batches, p.batch) : p.courses.length,
+                <Badge>{p.active ? 'Active' : 'Suspended'}</Badge>,
+                <div className="actions">
                   <IconBtn
-                    icon={p.active ? UserRoundX : UserRoundCheck}
-                    label={p.active ? 'Suspend' : 'Activate'}
-                    onClick={() =>
-                      confirm(
-                        'Change access?',
-                        p.name +
-                          ' will be ' +
-                          (p.active ? 'signed out and suspended.' : 'able to sign in again.'),
-                        () => act('toggle', { id: p.id }),
-                      )
-                    }
+                    icon={Eye}
+                    label="Profile"
+                    onClick={() => modal(p.name, <Details id={p.id} />)}
                   />
-                  <IconBtn icon={Trash2} label="Delete" onClick={() => remove('people', p.id)} />
-                </>
-              )}
-            </div>,
-          ),
-        )}
-      />
+                  {A && (
+                    <>
+                      <IconBtn icon={Edit3} label="Edit" onClick={() => edit(p)} />
+                      <IconBtn
+                        icon={p.active ? UserRoundX : UserRoundCheck}
+                        label={p.active ? 'Suspend' : 'Activate'}
+                        onClick={() =>
+                          confirm(
+                            'Change access?',
+                            p.name +
+                              ' will be ' +
+                              (p.active ? 'signed out and suspended.' : 'able to sign in again.'),
+                            () => act('toggle', { id: p.id }),
+                          )
+                        }
+                      />
+                      <IconBtn icon={Trash2} label="Delete" onClick={() => remove('people', p.id)} />
+                    </>
+                  )}
+                </div>,
+              ),
+            )}
+          />
+        </>
+      )}
     </>
   )
 }
@@ -602,6 +666,7 @@ function Mark() {
     (p) =>
       p.role !== 'Admin' &&
       (A || p.role === 'Student') &&
+      (session || !p.former) &&
       (!batch || p.batch === batch) &&
       (!session || c.targets.includes(p.id) || c.author === p.id),
   )

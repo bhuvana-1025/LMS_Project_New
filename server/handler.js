@@ -134,6 +134,8 @@ async function respond(req, io) {
       'batches',
       'courses',
       'colleges',
+      'history',
+      'past',
       'ids',
       'answers',
       'photo',

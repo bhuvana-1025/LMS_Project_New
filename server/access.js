@@ -88,6 +88,15 @@ export function currentCourse(d, s) {
 export const early = 600000
 export const joinable = (c, time = Date.now()) =>
   !!c.url && time >= Date.parse(c.at) - early && time < Date.parse(c.at) + 60000 * c.duration
+// Courses that a student completed with this tutor before moving on to another tutor.
+const taught = (s, tutor) =>
+  (s.history || [])
+    .filter((h) =>
+      h.tutors
+        ? h.tutors.includes(tutor.id)
+        : tutor.courses.includes(h.course) && h.tutor?.split(', ').includes(tutor.name),
+    )
+    .map((h) => h.course)
 export function scope(d, u) {
   const A = u.role === 'Admin',
     T = u.role === 'Tutor',
@@ -105,15 +114,37 @@ export function scope(d, u) {
   )
   const course = (id) => !!get(courses, id)
   const people = d.people
-    .filter((p) => roster(p) || (S && u.tutors.includes(p.id) && p.role === 'Tutor'))
+    .filter(
+      (p) =>
+        roster(p) ||
+        (S && u.tutors.includes(p.id) && p.role === 'Tutor') ||
+        (T && p.role === 'Student' && taught(p, u).length),
+    )
     .map((p) => {
       if (!A && !self(p) && p.role === 'Tutor')
         return fields(p, 'id name role photo specialisation courses')
       let { password, mirror, seen, account, listed, ...person } = p
-      if (T && !self(p)) return { ...person, courses: person.courses.filter(course), tutors: [u.id] }
+      if (T && !self(p)) {
+        const past = taught(p, u)
+        // A former student stays visible, but only for the courses completed with this tutor.
+        if (!roster(p))
+          return {
+            ...person,
+            courses: [],
+            tutors: [],
+            history: person.history.filter((h) => past.includes(h.course)),
+            past,
+            former: true,
+          }
+        return { ...person, courses: person.courses.filter(course), tutors: [u.id], past }
+      }
+      if (A && p.role === 'Student') return { ...person, past: (p.history || []).map((h) => h.course) }
       return S && self(p) ? { ...person, courses: person.courses.filter(course) } : person
     })
   const user = (id) => !!get(people, id) && (T || A || id === u.id)
+  // For a former student, a tutor sees only the courses they completed together.
+  const seen = (id, course) =>
+    user(id) && (!get(people, id).former || get(people, id).past.includes(course))
   const targets = (r) =>
     A ||
     (course(r.course) &&
@@ -126,8 +157,10 @@ export function scope(d, u) {
       ? r
       : {
           ...r,
-          joined: Object.fromEntries(Object.entries(r.joined || {}).filter(([id]) => user(id))),
-          targets: r.targets.filter(user),
+          joined: Object.fromEntries(
+            Object.entries(r.joined || {}).filter(([id]) => seen(id, r.course)),
+          ),
+          targets: r.targets.filter((id) => seen(id, r.course)),
         }
   // Assessments belong to the course: every tutor of the course shares them.
   const assessment = (t) => A || (course(t.course) && (T || t.targets.includes(u.id)))
@@ -135,9 +168,9 @@ export function scope(d, u) {
     classes = d.classes.filter(targets).map(audience)
   const groups = (key) =>
     d[key].filter((g) => A || people.some((p) => p[key === 'batches' ? 'batch' : 'college'] === g.id))
-  const progress = d.progress.filter((r) => user(r.user) && course(r.course))
+  const progress = d.progress.filter((r) => seen(r.user, r.course) && course(r.course))
   const work = d.work
-    .filter((r) => get(tasks, r.task) && user(r.user))
+    .filter((r) => get(tasks, r.task) && seen(r.user, get(tasks, r.task).course))
     .map((w) =>
       S && w.status !== 'Graded'
         ? fields(w, 'id task user status notes attachment created started answers order')
@@ -191,13 +224,15 @@ export function scope(d, u) {
       : tasks,
     work,
     progress,
-    attendance: d.attendance.filter((r) => user(r.user) && (!r.session || get(classes, r.session))),
+    attendance: d.attendance.filter(
+      (r) => seen(r.user, get(classes, r.session)?.course) && (!r.session || get(classes, r.session)),
+    ),
     // Tutors also see the certificates of their own students, to approve them.
     certs: d.certs.filter(
       (c) =>
         A ||
         (c.user === u.id && c.status === 'Approved') ||
-        (T && c.user !== u.id && user(c.user) && course(c.course)),
+        (T && c.user !== u.id && seen(c.user, c.course) && course(c.course)),
     ),
     news: d.news.filter((n) => A || n.author === u.id || n.targets.includes(u.id)).map(audience),
     reads: d.reads.filter((x) => x.user === u.id),

@@ -66,6 +66,8 @@ import {
   courseTutors,
   tutorNames,
   certified,
+  completions,
+  examMark,
   report,
   attend,
   pct,
@@ -345,7 +347,7 @@ function CourseCard({ c }) {
 }
 function Staff() {
   const { A, T, d, m, go, modal } = useApp()
-  let students = d.people.filter((p) => p.role === 'Student'),
+  let students = d.people.filter((p) => p.role === 'Student' && !p.former),
     tutors = d.people.filter((p) => p.role === 'Tutor'),
     waiting = d.work.filter((w) => w.status === 'Submitted'),
     grades = d.work.filter((w) => w.status === 'Graded')
@@ -373,11 +375,7 @@ function Staff() {
   })
   const list = [
     ['Active courses', d.courses.filter((c) => c.status === 'Published').length, 'Courses'],
-    [
-      'Course completions',
-      d.progress.filter((p) => progress(d, p.course, p.user).percent === 100).length,
-      'Reports',
-    ],
+    ['Course completions', completions(d).length, A ? 'Certificates' : 'Students'],
     ['Upcoming classes', d.classes.filter((c) => Date.parse(c.at) > Date.now()).length, 'Live classes'],
     [
       'Sessions completed',
@@ -424,6 +422,27 @@ function Staff() {
               </AreaChart>
             </ResponsiveContainer>
           </section>
+          {T && completions(d).length > 0 && (
+            <section>
+              <div className="sectionhead">
+                <h2>Completed students</h2>
+                <button className="link" onClick={() => go('Students')}>
+                  View all <ChevronRight size={16} />
+                </button>
+              </div>
+              <Table
+                heads={['Student', 'Course', 'Completed', 'Final exam']}
+                rows={completions(d)
+                  .slice(0, 5)
+                  .map(({ c, p }) => [
+                    p.name,
+                    name(d.courses, c.course),
+                    date(c.issued),
+                    examMark(d, p.id, c.course),
+                  ])}
+              />
+            </section>
+          )}
           <section className="panel pad">
             <h2>Academic overview</h2>
             <div className="summary">
@@ -895,6 +914,7 @@ export function audience(d, v, all = false) {
   let people = d.people.filter(
     (s) =>
       s.id !== d.me.id &&
+      !s.former &&
       (all || (s.role === 'Student' && s.courses.includes(v.course))) &&
       (!v.batch || s.batch === v.batch),
   )

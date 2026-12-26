@@ -37,6 +37,7 @@ import {
   download,
   Filters,
   fileURL,
+  certified,
 } from './ui'
 const kinds = {
   Student: ['Course Completion', 'Internship', 'Participation', 'Achievement'],
@@ -222,6 +223,8 @@ export function Certificates() {
     </>
   )
 }
+// Current courses and the ones completed before.
+const learned = (p) => [...new Set([...p.courses, ...(p.past || [])])]
 const types = [
   'Student performance',
   'Individual student',
@@ -248,7 +251,7 @@ export function report(d, f, type) {
       (!f.college || f.college === p.college) &&
       (!f.department || f.department === p.department) &&
       (!f.batch || f.batch === p.batch) &&
-      (!f.course || p.courses.includes(f.course)),
+      (!f.course || learned(p).includes(f.course)),
   )
   const course = (id) => !f.course || id === f.course
   const eligible = (x) =>
@@ -283,7 +286,11 @@ export function report(d, f, type) {
     p.name,
     p.number,
     name(d.colleges, p.college),
-    average(p.courses.filter(course).map((c) => progress(d, c, p.id).percent)) + '%',
+    average(
+      learned(p)
+        .filter(course)
+        .map((c) => progress(d, c, p.id).percent),
+    ) + '%',
     attend(roll.filter((a) => a.user === p.id)) + '%',
     average(marks.filter((w) => w.user === p.id && w.status === 'Graded').map((w) => w.score)) + '%',
   ])
@@ -306,38 +313,42 @@ export function report(d, f, type) {
     const person = pupils[0]
     return [
       ['Learner', 'Course', 'Progress', 'Attendance', 'Graded work', 'Avg. score'],
-      person.courses.filter(course).map((c) => {
-        const grades = marks.filter(
-          (w) => w.status === 'Graded' && w.user === person.id && get(d.tasks, w.task)?.course === c,
-        )
-        const records = roll.filter(
-          (a) => a.user === person.id && get(d.classes, a.session)?.course === c,
-        )
-        return [
-          person.name,
-          name(d.courses, c),
-          progress(d, c, person.id).percent + '%',
-          records.length ? attend(records) + '%' : '—',
-          grades.length,
-          grades.length ? average(grades.map((w) => w.score)) + '%' : '—',
-        ]
-      }),
+      learned(person)
+        .filter(course)
+        .map((c) => {
+          const grades = marks.filter(
+            (w) => w.status === 'Graded' && w.user === person.id && get(d.tasks, w.task)?.course === c,
+          )
+          const records = roll.filter(
+            (a) => a.user === person.id && get(d.classes, a.session)?.course === c,
+          )
+          return [
+            person.name,
+            name(d.courses, c),
+            progress(d, c, person.id).percent + '%',
+            records.length ? attend(records) + '%' : '—',
+            grades.length,
+            grades.length ? average(grades.map((w) => w.score)) + '%' : '—',
+          ]
+        }),
     ]
   }
   if (i === 5)
     return [
       ['Student', 'Course', 'Lessons', 'Progress', 'Status'],
       pupils.flatMap((p) =>
-        p.courses.filter(course).map((c) => {
-          let pr = progress(d, c, p.id)
-          return [
-            p.name,
-            name(d.courses, c),
-            pr.n + '/' + pr.total,
-            pr.percent + '%',
-            pr.percent >= get(d.courses, c)?.threshold ? 'Completed' : 'In progress',
-          ]
-        }),
+        learned(p)
+          .filter(course)
+          .map((c) => {
+            let pr = progress(d, c, p.id)
+            return [
+              p.name,
+              name(d.courses, c),
+              pr.n + '/' + pr.total,
+              pr.percent + '%',
+              certified(d, p.id, c) ? 'Completed' : 'In progress',
+            ]
+          }),
       ),
     ]
   if (i === 6)

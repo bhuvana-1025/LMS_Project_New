@@ -44,6 +44,30 @@ export const certified = (d, user, course) =>
       c.kind === 'Course Completion' &&
       c.status === 'Approved',
   )
+// Course completions to show: all for the Admin, and for a tutor only those of their own students.
+export const completions = (d) =>
+  d.certs
+    .filter((c) => c.kind === 'Course Completion' && c.status === 'Approved')
+    .map((c) => ({ c, p: get(d.people, c.user) }))
+    .filter(
+      ({ c, p }) =>
+        p &&
+        (d.me.role === 'Admin' ||
+          p.past?.includes(c.course) ||
+          (p.tutors?.includes(d.me.id) && p.courses.includes(c.course))),
+    )
+    .sort((a, b) => String(b.c.issued).localeCompare(String(a.c.issued)))
+// The best final exam mark of a student in a course.
+export const examMark = (d, user, course) => {
+  const marks = d.work
+    .filter((w) => w.user === user && w.status === 'Graded')
+    .filter((w) => {
+      const t = get(d.tasks, w.task)
+      return t?.course === course && t.category === 'Exam'
+    })
+    .map((w) => Number(w.score))
+  return marks.length ? Math.max(...marks) + '%' : '—'
+}
 // Matches the server: the furthest unfinished course is current, and any others wait.
 export function currentCourse(d, s) {
   const done = (id) => d.progress.find((p) => p.user === s.id && p.course === id)?.done.length || 0

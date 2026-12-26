@@ -378,6 +378,18 @@ test('PostgreSQL • portal and workflow checks', async () => {
     }
     await single(extra, {}, 400)
     await single('missing', {}, 400)
+    // A former student stays with the tutor, for the completed course only.
+    await single(guide.courses[0], {})
+    const kept = await t('state')
+    const former = kept.people.find((p) => p.id === stepper.id)
+    assert.deepEqual([former.former, former.past, former.courses], [true, [extra], []])
+    assert.ok(kept.certs.some((c) => c.id === award.id))
+    assert.ok(kept.work.some((w) => w.user === stepper.id && w.task === final.id))
+    assert.ok(!kept.progress.some((r) => r.user === stepper.id && r.course !== extra))
+    // The Admin can still edit a student who has a completed course.
+    const again = (await a('state')).people.find((p) => p.id === stepper.id)
+    await edit({ ...again, mobile: '9999999999' })
+    assert.equal((await a('state')).people.find((p) => p.id === stepper.id).history.length, 1)
     await single(guide.courses[0], { tutor: 't0' })
     now = await pace('state')
     assert.equal(now.courses.length, 2)

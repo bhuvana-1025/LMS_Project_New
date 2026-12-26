@@ -676,18 +676,13 @@ function checkCourse(d, s, next, correction) {
 }
 // Keeps the completed course and its tutors in the student's profile.
 function keepHistory(d, s, next) {
-  for (const course of s.courses.filter((c) => c !== next && certified(d, s.id, c)))
+  for (const course of s.courses.filter((c) => c !== next && certified(d, s.id, c))) {
+    const tutors = s.tutors.map((x) => get(d.people, x)).filter((t) => t?.courses.includes(course))
     s.history = [
       ...(s.history || []).filter((h) => h.course !== course),
-      {
-        course,
-        tutor: s.tutors
-          .map((x) => get(d.people, x))
-          .filter((t) => t?.courses.includes(course))
-          .map((t) => t.name)
-          .join(', '),
-      },
+      { course, tutor: tutors.map((t) => t.name).join(', '), tutors: tutors.map((t) => t.id) },
     ]
+  }
 }
 // Work marked for the whole course also reaches students who join later.
 // A tutor's class is only for that tutor's own students.
