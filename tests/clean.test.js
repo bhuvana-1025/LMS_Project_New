@@ -191,6 +191,11 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
     assert.equal(award.status, 'Pending')
     await a('certificate', { ids: [award.id], status: 'Approved' })
     assert.equal((await s('state')).certs.length, 1)
+    // An approved certificate never changes. New settings are only for later approvals.
+    const { id: _, ...design } = (await a('state')).settings[0]
+    await a('settings', { ...design, signer: 'New Director' })
+    assert.notEqual((await s('state')).certs[0].template.signer, 'New Director')
+    await a('certificate', { ids: [award.id], status: 'Update' }, 400)
     // Password reset by email, with the username or the registered email.
     const visitor = client(),
       last = () => mail.at(-1)

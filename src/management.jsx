@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Plus,
   Edit3,
@@ -837,6 +837,59 @@ export function Attendance() {
     </>
   )
 }
+// Shows a sample certificate with the values in the form, before they are saved.
+function CertificatePreview({ values }) {
+  const { d } = useApp(),
+    [src, set] = useState(''),
+    [error, fail] = useState('')
+  const { heading, signer, accent, signature } = values,
+    changed = (signature?.key || '') !== (d.settings[0].signature?.key || '')
+  useEffect(() => {
+    let current = true
+    const timer = setTimeout(async () => {
+      try {
+        const sample = {
+          id: 'NGL-SAMPLE',
+          kind: 'Course Completion',
+          status: 'Approved',
+          recipient: 'Student Name',
+          title: 'Course Name',
+          start: new Date(),
+          end: new Date(),
+          issued: new Date(),
+          template: { heading: heading || ' ', signer: signer || ' ', accent, signature },
+        }
+        const picture = await (await import('./export')).certificateImage(d, sample, location.origin)
+        if (current) {
+          set(picture)
+          fail('')
+        }
+      } catch {
+        if (current) fail('The preview could not be shown. Try a PNG or JPG image.')
+      }
+    }, 300)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [heading, signer, accent, signature?.key])
+  return (
+    <div className="wide certpreview">
+      <b>Certificate preview</b>
+      <small>
+        {changed ? 'The new signature is not saved yet. Check it here, then click Save changes. ' : ''}
+        Certificates approved from now on look like this. Certificates that are already approved do not
+        change.
+      </small>
+      {error && <p className="notice">{error}</p>}
+      {src ? (
+        <img src={src} alt="Sample certificate with the current settings" />
+      ) : (
+        !error && <p>Preparing preview…</p>
+      )}
+    </div>
+  )
+}
 export function Profile() {
   const { act, m, d, A, modal, page } = useApp()
   return (
@@ -901,6 +954,7 @@ export function Profile() {
               ],
               ['signature', 'Authorised signature image', 'file', 'image/jpeg,image/png', true],
             ]}
+            extra={(v) => <CertificatePreview values={v} />}
             onSave={(v) => act('settings', v)}
           />
         </div>

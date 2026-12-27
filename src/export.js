@@ -39,7 +39,11 @@ async function paper(pdf, d, cfg) {
   async function sign(x, y) {
     if (cfg.signature) {
       let s = await image(fileURL(cfg.signature))
-      pen.drawImage(s, x - 54, y - 40, 108, 36)
+      // Fits the space above the line without stretching.
+      const scale = Math.min(150 / s.naturalWidth, 46 / s.naturalHeight),
+        w = s.naturalWidth * scale,
+        h = s.naturalHeight * scale
+      pen.drawImage(s, x - w / 2, y - 3 - h, w, h)
     }
     rect(x - 81, y, 162, 0.6, '#9394ac')
     text(cfg.signer, x, y + 15, 10, true, '#202343', 'center', 170)
@@ -51,7 +55,8 @@ async function paper(pdf, d, cfg) {
   return { pen, text, rect, brand, sign, add }
 }
 const result = async (doc) => new Blob([await doc.save()], { type: 'application/pdf' })
-export async function certificate(d, c, url) {
+// Draws one certificate. The PDF and the preview in Settings use the same drawing.
+async function draw(d, c, url) {
   const pdf = await PDFDocument.create(),
     cfg = c.template || d.settings[0]
   const { pen, text, rect, brand, sign, add } = await paper(pdf, d, cfg),
@@ -76,7 +81,9 @@ export async function certificate(d, c, url) {
   rect(243, 310, 356, 2, '#f8b912')
   if (p?.college) center(name(d.colleges, p.college), 336, 13, false)
   center(c.title || name(d.courses, c.course), 376, 21)
-  center(date(c.start) + '   –   ' + date(c.end) + '     •     ' + c.duration, 401, 13, false)
+  // A course without a duration shows only the dates.
+  const period = date(c.start) + '   –   ' + date(c.end)
+  center([period, c.duration].filter(Boolean).join('     •     '), 401, 13, false)
   const qr = await image(await QRCode.toDataURL(url, { margin: 1, width: 400 }))
   pen.drawImage(qr, 122, 426, 85, 85)
   text('Scan to verify', 164, 526, 10, false, '#303850', 'center')
@@ -90,9 +97,15 @@ export async function certificate(d, c, url) {
   )
   center(c.id, 504, 9, false, '#484b65', 318)
   center('Learn Today. Lead Tomorrow.', 548, 11, false)
+  return { pdf, add, canvas: pen.canvas }
+}
+export async function certificate(d, c, url) {
+  const { pdf, add } = await draw(d, c, url)
   await add()
   return result(pdf)
 }
+export const certificateImage = async (d, c, url) =>
+  (await draw(d, c, url)).canvas.toDataURL('image/jpeg', 0.9)
 export async function makeReport(d, title, heads, rows, ext, f) {
   if (ext === 'csv') {
     const esc = (v) =>

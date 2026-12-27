@@ -450,7 +450,8 @@ async function respond(req, io) {
     }
     if (path === 'file') {
       const f = get(d.files, q.get('id'))
-      check(f?.ready && canRead(scope(d, u), f.id))
+      // People can also see their own upload before they save the form.
+      check(f?.ready && (f.owner === u.id || canRead(scope(d, u), f.id)))
       let range = req.headers.get('range')?.match(/^bytes=(\d+)-(\d*)/),
         start = +(range?.[1] || 0),
         end = Math.min(f.size - 1, +(range?.[2] || f.size - 1))

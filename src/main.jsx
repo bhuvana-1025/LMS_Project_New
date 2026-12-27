@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { Emblem } from './scene'
+import { Features } from './scene'
 import { createRoot } from 'react-dom/client'
 import {
   LayoutDashboard,
@@ -42,6 +42,7 @@ import {
   Play,
   FileChartColumn,
   ShieldCheck,
+  Check,
   Eye,
   EyeOff,
 } from 'lucide-react'
@@ -136,7 +137,11 @@ const demos = {
   Student: { username: 'anil', number: '2026001', college: 'Chennai Institute of Technology' },
 }
 const demoAccount = (role) => ({ role, ...demos[role], password: 'Learn@2026!' })
-const portals = ['Student', 'Tutor', 'Admin']
+const portals = [
+  ['Student', GraduationCap],
+  ['Tutor', Users],
+  ['Admin', ShieldCheck],
+]
 function Login({ demo, legacy, login, reset }) {
   const [role, choose] = useState('Student'),
     [mode, change] = useState(reset ? 'reset' : 'login'),
@@ -173,13 +178,17 @@ function Login({ demo, legacy, login, reset }) {
   return (
     <div className="auth">
       <div className="authart">
-        <div className="authframe">
-          <Brand />
-          <Emblem />
-          <h2>Edu Connect</h2>
-          <hr />
-          <p>Learn Today. Lead Tomorrow.</p>
+        <Brand />
+        <div className="authtext">
+          <h2>
+            Learn Today.
+            <br />
+            Lead Tomorrow.
+          </h2>
+          <p>Edu Connect is the learning platform for students, tutors and colleges.</p>
+          <Features />
         </div>
+        <small>© {new Date().getFullYear()} NextGen Learners</small>
       </div>
       <div className="login">
         <div>
@@ -200,8 +209,8 @@ function Login({ demo, legacy, login, reset }) {
           <form key={mode === 'login' ? 'login' : mode} onSubmit={submit}>
             {signing && (
               <div className="portals" role="radiogroup" aria-label="Sign in as">
-                {portals.map((name) => (
-                  <label key={name} className={name === role ? 'on' : ''}>
+                {portals.map(([name, Icon]) => (
+                  <label key={name} className={name.toLowerCase() + (name === role ? ' on' : '')}>
                     <input
                       type="radio"
                       name="role"
@@ -212,7 +221,9 @@ function Login({ demo, legacy, login, reset }) {
                         say('')
                       }}
                     />
-                    {name}
+                    <Icon />
+                    <span>{name}</span>
+                    {name === role && <Check className="tick" />}
                   </label>
                 ))}
               </div>
