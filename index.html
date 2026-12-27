@@ -7,6 +7,13 @@
     <meta name="description" content="Edu Connect, the learning platform of NextGen Learners" />
     <meta name="apple-mobile-web-app-title" content="Edu Connect" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // The student and the tutor app each open on their own login page.
+      {
+        const role = location.pathname.toLowerCase().match(/^\/(student|tutor)\/?$/)?.[1]
+        if (role) document.querySelector('[rel=manifest]').href = '/' + role + '.webmanifest'
+      }
+    </script>
     <link rel="icon" type="image/png" href="/icons/app-48.png" />
     <link rel="apple-touch-icon" href="/icons/app-apple.png" />
     <title>Edu Connect • NextGen Learners</title>

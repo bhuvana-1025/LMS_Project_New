@@ -347,15 +347,7 @@ function Login({ demo, legacy, login, reset }) {
             <div className="authhelp">
               {demo && <p>Demo credentials are filled in.</p>}
               {!demo && portal !== 'Admin' && <p>Cannot sign in? Contact your administrator.</p>}
-              <a href={{ Student: '/tutor', Tutor: '/student', Admin: '/' }[portal]}>
-                {
-                  {
-                    Student: 'Go to tutor login',
-                    Tutor: 'Go to student login',
-                    Admin: 'Student and tutor login',
-                  }[portal]
-                }
-              </a>
+              {portal === 'Admin' && <a href="/">Student and tutor login</a>}
             </div>
           )}
           {signing && portal !== 'Admin' && <InstallApp />}
