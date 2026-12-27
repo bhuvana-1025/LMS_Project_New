@@ -28,7 +28,7 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
         const r = await handle(
           new Request(io.origin + '/api?op=' + op, {
             method: 'POST',
-            body: JSON.stringify(p),
+            body: p instanceof Uint8Array ? p : JSON.stringify(p),
             headers: { 'x-edu': '1', cookie },
           }),
           io,
@@ -174,7 +174,35 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
     assert.equal(await of(late.id, absentee), 'Present')
     await a('remove', { kind: 'people', id: absentee })
     await a('remove', { kind: 'classes', id: quiet.id })
-    for (const c of [distant, soon, late]) await a('remove', { kind: 'classes', id: c.id })
+    // Deleting a recording keeps the class, its attendance and other videos, and clears the storage.
+    const removed = []
+    io.put = async () => {}
+    io.del = async (k) => removed.push(k)
+    const film = async (name) => {
+      const { key } = await t('upload', { name, size: 4 })
+      await t('chunk&id=' + key + '&part=0', new Uint8Array(4))
+      return { key, name }
+    }
+    const clip = await film('class.mp4')
+    const lateClass = (await t('state')).classes.find((c) => c.id === late.id)
+    await t('classes', { ...lateClass, recording: clip })
+    await s('removeRecording', { id: late.id }, 403)
+    await s('remove', { kind: 'classes', id: late.id }, 403)
+    const after = await t('removeRecording', { id: late.id })
+    assert.equal(after.classes.find((c) => c.id === late.id).recording, undefined)
+    assert.equal(after.attendance.filter((r) => r.session === late.id).length, 1)
+    assert.deepEqual(removed, [clip.key + '-0'])
+    await t('removeRecording', { id: late.id }, 400)
+    // A tutor deletes only their own classes, and nothing else.
+    const office = (
+      await a('classes', { ...lateClass, id: undefined, title: 'By the Admin', recording: undefined })
+    ).classes.find((c) => c.title === 'By the Admin')
+    await t('remove', { kind: 'classes', id: office.id }, 403)
+    await t('remove', { kind: 'courses', id: course }, 403)
+    await a('remove', { kind: 'classes', id: office.id })
+    await t('remove', { kind: 'classes', id: distant.id })
+    assert.ok((await s('state')).news.some((n) => n.title === 'Class cancelled'))
+    for (const c of [soon, late]) await a('remove', { kind: 'classes', id: c.id })
     let record = (await t('mark', { session, marks: { [user]: 'Absent' } })).attendance[0]
     assert.equal(record.status, 'Absent')
     await s('progress', { lesson, done: true })

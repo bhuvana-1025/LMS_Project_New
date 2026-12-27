@@ -200,8 +200,19 @@ export async function mutate(d, u, action, p, hash) {
       d.tokens = d.tokens.filter((t) => t.user !== id)
       break
     }
+    case 'removeRecording': {
+      // Only the video goes. The class and its attendance stay.
+      check(!S && get(v.classes, id))
+      const item = get(d.classes, id),
+        video = item.recording
+      valid(video, 'This recording is already deleted.')
+      delete item.recording
+      forget(d, [video])
+      break
+    }
     case 'remove': {
-      check(A)
+      // Tutors can delete the classes they scheduled. Everything else is for the Admin.
+      check(A || (T && p.kind === 'classes' && get(d.classes, id)?.author === u.id))
       valid(
         ['people', 'colleges', 'batches', 'courses', 'lessons', 'classes', 'tasks', 'news'].includes(
           p.kind,
@@ -226,10 +237,15 @@ export async function mutate(d, u, action, p, hash) {
         for (const r of [...d.tasks, ...d.classes, ...d.news])
           r.targets = r.targets.filter((x) => x !== id)
       }
-      if (p.kind === 'classes') d.attendance = d.attendance.filter((a) => a.session !== id)
+      if (p.kind === 'classes') {
+        d.attendance = d.attendance.filter((a) => a.session !== id)
+        if (rec.url && Date.parse(rec.at) + 60000 * rec.duration > Date.now() && rec.targets.length)
+          event('Class cancelled', rec.title + ' • ' + get(d.courses, rec.course)?.name, rec.targets)
+      }
       if (p.kind === 'tasks') d.work = d.work.filter((w) => w.task !== id)
       if (p.kind === 'lessons') for (const pr of d.progress) pr.done = pr.done.filter((x) => x !== id)
       d[p.kind] = d[p.kind].filter((r) => r.id !== id)
+      forget(d, [rec.recording, rec.video, rec.attachment, rec.thumbnail])
       break
     }
     case 'colleges':
@@ -746,6 +762,11 @@ export function expire(d) {
     if (t && Date.now() > Math.min(Date.parse(t.due), Date.parse(w.started) + 60000 * t.minutes) + 1500)
       gradeQuiz(t, w)
   }
+}
+// Drops uploaded files that nothing uses any more. The server then clears them from storage.
+function forget(d, files) {
+  for (const f of files)
+    if (f?.key && !canRead(d, f.key)) d.files = d.files.filter((x) => x.id !== f.key)
 }
 export function canRead(v, key) {
   return [

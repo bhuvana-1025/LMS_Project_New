@@ -27,6 +27,7 @@ const words = {
   assign: 'Assign a course',
   toggle: 'Activate or suspend',
   remove: 'Delete',
+  removeRecording: 'Delete a recording',
   colleges: 'Save a college',
   batches: 'Save a batch',
   courses: 'Save a course',

@@ -2290,3 +2290,9 @@ tr:hover td {
   border: 1px solid var(--line);
   border-radius: 6px;
 }
+.link.delete {
+  color: #c33051;
+}
+[data-theme='dark'] .link.delete {
+  color: #ff9db1;
+}

@@ -523,7 +523,9 @@ async function respond(req, io) {
     }
     expire(d)
     if (path === 'state') reminders(d)
-    let summary, warning
+    let summary,
+      warning,
+      unused = []
     if (path === 'password') {
       check(!u.legacy, 'This password is managed in the previous LMS. Change it there.', 400)
       check(await verify(p.current, u.password), 'Current password is incorrect.')
@@ -538,7 +540,9 @@ async function respond(req, io) {
       summary = mergeLegacy(d, await io.legacy.read(), u.id)
     } else if (path !== 'state') {
       const leaving = path === 'remove' && p.kind === 'people' && get(d.people, p.id)?.account
+      const files = d.files
       await mutate(d, u, path, p, hash)
+      unused = files.filter((f) => !get(d.files, f.id))
       if (io.legacy && leaving)
         await io.legacy.removeAccount(leaving).catch((e) => {
           warning = 'The account was deleted here but is still in the old login table. ' + e.message
@@ -554,6 +558,13 @@ async function respond(req, io) {
     const page = req.headers.get('x-page')
     if (page) for (const l of d.log) if (!before.has('log:' + l.id)) l.page = page.slice(0, 60)
     await save()
+    // Deleted videos and files free their storage space.
+    if (io.del)
+      for (const f of unused)
+        for (let n = 0; n < f.next; n += 20)
+          await Promise.all(
+            Array.from({ length: Math.min(20, f.next - n) }, (_, i) => io.del(f.id + '-' + (n + i))),
+          ).catch((e) => console.error('A deleted file is still in storage: ' + e.message))
     return json({ ...scope(d, u), ...mode, summary, warning })
   } catch (e) {
     req.problem = {

@@ -1046,7 +1046,7 @@ function TodayClasses() {
   })
 }
 export function Classroom() {
-  const { d, S, A, page, modal, remove, tell, act } = useApp(),
+  const { d, m, S, A, page, modal, confirm, act } = useApp(),
     [course, filter] = useState(''),
     [day, when] = useState('')
   const recorded = page === 'Recordings',
@@ -1058,6 +1058,27 @@ export function Classroom() {
           (!day || local(c.at).startsWith(day)),
       )
       .sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) * (recorded ? -1 : 1))
+  const removeClass = (c) => {
+    const n = d.attendance.filter((a) => a.session === c.id).length
+    confirm(
+      'Delete this class?',
+      '“' +
+        c.title +
+        '” will be deleted for all its students' +
+        (n ? ', with its attendance (' + n + (n === 1 ? ' record)' : ' records)') : '') +
+        (c.recording ? (n ? ' and its recording' : ', with its recording') : '') +
+        '. This cannot be undone.',
+      () => act('remove', { kind: 'classes', id: c.id }, 'Class deleted'),
+    )
+  }
+  const removeRecording = (c) =>
+    confirm(
+      'Delete this recording?',
+      'The video of “' +
+        c.title +
+        '” will be deleted for everyone. The class and its attendance stay. This cannot be undone.',
+      () => act('removeRecording', { id: c.id }, 'Recording deleted'),
+    )
   const ordered = recorded ? arr : [...arr.filter((c) => !past(c)), ...arr.filter(past).reverse()]
   return (
     <>
@@ -1119,12 +1140,14 @@ export function Classroom() {
                   icon={Edit3}
                   onClick={() => modal('Edit session', <Schedule c={c} />)}
                 />
-                {A && (
-                  <IconBtn
-                    label="Remove session"
-                    icon={Trash2}
-                    onClick={() => remove('classes', c.id)}
-                  />
+                {(A || c.author === m.id) && (
+                  <button
+                    className="link delete"
+                    onClick={() => (recorded ? removeRecording(c) : removeClass(c))}
+                  >
+                    <Trash2 />
+                    Delete
+                  </button>
                 )}
               </>
             )}
