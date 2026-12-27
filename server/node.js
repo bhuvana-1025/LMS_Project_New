@@ -176,7 +176,9 @@ async function setup() {
   if (!demo && env.LEGACY_SUPABASE_URL && legacyKey)
     io.legacy = connectLegacy(env.LEGACY_SUPABASE_URL, legacyKey)
   io.secure = !!env.VERCEL || env.APP_URL?.startsWith('https://')
-  io.origin = env.APP_URL
+  // Links in emails always use this address, never one sent by the visitor.
+  const host = env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_URL
+  io.origin = (env.APP_URL || (host ? 'https://' + host : 'http://localhost:5173')).replace(/\/+$/, '')
   io.admin = {
     username: env.ADMIN_USERNAME?.trim().toLowerCase(),
     email: env.ADMIN_EMAIL,
@@ -191,17 +193,31 @@ async function setup() {
     io.get = async (k) => new Uint8Array(await readFile('.local/files/' + k))
     io.put = (k, b) => writeFile('.local/files/' + k, b)
   }
-  if (env.SMTP_HOST && !io.demo) {
-    const mail = (await import('nodemailer')).default.createTransport({
-      host: env.SMTP_HOST,
-      port: +env.SMTP_PORT || 587,
-      secure: +env.SMTP_PORT === 465,
-      requireTLS: true,
-      auth: { user: env.SMTP_USER, pass: env.SMTP_PASSWORD },
-    })
-    io.send = (to, subject, text) => mail.sendMail({ from: env.MAIL_FROM, to, subject, text })
-  }
+  if (!io.demo) io.send = await mailer(env)
+  io.notify = env.MAIL_NOTICES === 'true'
   return io
+}
+// Sends email with SMTP. Gmail needs only SMTP_USER and an app password in SMTP_PASSWORD.
+export async function mailer(env) {
+  if (!env.SMTP_USER || !env.SMTP_PASSWORD) return
+  const host = env.SMTP_HOST || 'smtp.gmail.com',
+    port = +env.SMTP_PORT || 587
+  const mail = (await import('nodemailer')).default.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: true,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    auth: {
+      user: env.SMTP_USER.trim(),
+      // Google shows app passwords with spaces.
+      pass: host.endsWith('gmail.com') ? env.SMTP_PASSWORD.replace(/\s/g, '') : env.SMTP_PASSWORD,
+    },
+  })
+  const from = env.MAIL_FROM || { name: 'NextGen Edu Connect', address: env.SMTP_USER.trim() }
+  return (to, subject, text, html) => mail.sendMail({ from, to, subject, text, html })
 }
 let ready
 export default async function endpoint(req, res) {

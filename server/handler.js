@@ -61,6 +61,34 @@ function unpack(rows) {
   for (let { id, data } of rows) d[id.split(':')[0]].push(JSON.parse(data))
   return d
 }
+// The email with the one-time link. The link holds the secret after #, so servers never log it.
+function resetEmail(person, link) {
+  const safe = (x) => String(x).replace(/[&<>"]/g, (c) => '&#' + c.charCodeAt(0) + ';')
+  const lines = [
+    'Hello ' + person.name + ',',
+    'We received a request to reset the password of your Edu Connect account (username: ' +
+      person.username +
+      ').',
+  ]
+  const end = [
+    'This link works once and expires in 30 minutes.',
+    'If you did not ask for this, ignore this email. Your password stays the same.',
+  ]
+  const p = (x) => '<p style="margin:0 0 16px">' + safe(x) + '</p>'
+  return [
+    person.email,
+    'Reset your Edu Connect password',
+    [...lines, link, ...end].join('\n\n'),
+    '<div style="font:16px/1.5 Arial,sans-serif;color:#161b36;max-width:480px;margin:auto;padding:24px">' +
+      '<h2 style="color:#6042e7;margin:0 0 20px">NextGen Edu Connect</h2>' +
+      lines.map(p).join('') +
+      '<p style="margin:24px 0"><a href="' +
+      safe(link) +
+      '" style="background:#6042e7;color:#fff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Reset password</a></p>' +
+      end.map(p).join('') +
+      '</div>',
+  ]
+}
 // Two saves can meet. The later one starts again with the newest data, so nobody has to retry.
 export async function handle(req, io) {
   const body = req.method === 'POST' ? await req.arrayBuffer().catch(() => new ArrayBuffer(0)) : null
@@ -212,7 +240,8 @@ async function respond(req, io) {
       let deletes = [...before.keys()].filter((id) => !after.has(id))
       if (changes.length || deletes.length) {
         await io.commit(rev, changes, deletes)
-        if (io.send) {
+        // Announcements go by email only when that is switched on.
+        if (io.send && io.notify) {
           let notifications = d.news.filter((n) => !before.has('news:' + n.id))
           for (const n of notifications)
             for (const t of n.targets) {
@@ -250,7 +279,8 @@ async function respond(req, io) {
     })
     if (['login', 'reset', 'forgot'].includes(path)) {
       d.attempts = d.attempts.filter((a) => a.until > Date.now())
-      const who = String(p.username || '')
+      const started = Date.now()
+      const who = String((path === 'reset' ? p.secret : p.username) || '')
         .toLowerCase()
         .trim()
       const aid = await digest(path + who + (io.client || ''))
@@ -263,42 +293,80 @@ async function respond(req, io) {
       attempt.count++
       let person = d.people.find((r) => r.username === who && r.active && !r.legacy)
       if (path === 'forgot') {
+        // Tutors and students can use their username or their registered email.
+        person ??= d.people.find((r) => r.email?.toLowerCase() === who && r.active && !r.legacy)
         let mail
-        if (person) {
-          const secret = uid() + uid()
-          d.resets = d.resets.filter((r) => r.user !== person.id && r.until > Date.now())
-          d.resets.push({ id: await digest(secret), user: person.id, until: Date.now() + 1800000 })
-          if (io.send)
-            mail = [person.email, 'Reset your Edu Connect password', io.origin + '/?reset=' + secret]
-          else
-            d.news.push({
-              id: uid(),
-              author: 'admin',
-              targets: ['admin'],
-              title: 'Password help requested',
-              message:
-                'Verify the identity of ' +
-                person.name +
-                ' before resetting the password in account management.',
-              created: now(),
-            })
+        if (['Student', 'Tutor'].includes(person?.role)) {
+          // At most 3 emails in 15 minutes for one account.
+          const limit = await digest('forgot-account' + person.id)
+          let sent = get(d.attempts, limit)
+          if (!sent) d.attempts.push((sent = { id: limit, count: 0, until: Date.now() + 900000 }))
+          if (sent.count++ < 3) {
+            if (io.send) {
+              const secret = uid() + uid()
+              d.resets = d.resets.filter((r) => r.user !== person.id && r.until > Date.now())
+              d.resets.push({ id: await digest(secret), user: person.id, until: Date.now() + 1800000 })
+              mail = resetEmail(person, io.origin + '/#reset=' + secret)
+            } else {
+              const admins = d.people.filter((r) => r.role === 'Admin' && r.active).map((r) => r.id)
+              d.news.push({
+                id: uid(),
+                author: admins[0],
+                targets: admins,
+                title: 'Password help requested',
+                message:
+                  'Verify the identity of ' +
+                  person.name +
+                  ' before resetting the password in account management.',
+                created: now(),
+              })
+            }
+          }
         }
         await save()
-        if (mail) await io.send(...mail)
+        if (mail)
+          await io.send(...mail).catch((e) => {
+            req.person = person
+            req.problem = {
+              status: 500,
+              message: 'The password reset email could not be sent.',
+              detail: [e.code, e.response || e.message].filter(Boolean).join(' '),
+            }
+          })
+        // The same answer after the same time, so nobody can find out which accounts exist.
+        await new Promise((done) =>
+          setTimeout(done, Math.max(0, started + (io.patience ?? 4000) - Date.now())),
+        )
         return json({
           message: io.send
-            ? 'If the account exists, check your email.'
-            : 'If the account exists, the administrator has been notified.',
+            ? 'If this account exists, we sent a reset link to its registered email. The link works for 30 minutes. Check the spam folder too.'
+            : 'If this account exists, the administrator has been notified.',
         })
       }
       if (path === 'reset') {
-        let r = get(d.resets, await digest(p.secret))
-        check(r && r.until > Date.now(), 'Reset link invalid or expired.')
-        get(d.people, r.user).password = await hash(p.password)
-        d.tokens = d.tokens.filter((s) => s.user !== r.user)
-        d.resets = d.resets.filter((x) => x.user !== r.user)
+        const link = get(d.resets, await digest(String(p.secret || ''))),
+          owner = link?.until > Date.now() && get(d.people, link.user)
+        check(owner?.active, 'This reset link is invalid or has expired. Request a new one.')
+        owner.password = await hash(p.password)
+        d.tokens = d.tokens.filter((s) => s.user !== owner.id)
+        d.resets = d.resets.filter((x) => x.user !== owner.id)
+        // Earlier wrong passwords no longer block this account.
+        const tries = await digest('login' + owner.username + (io.client || ''))
+        d.attempts = d.attempts.filter((x) => x.id !== tries)
+        d.log.push({ id: uid(), user: owner.id, action: 'reset', created: now() })
         await save()
-        return json({ message: 'Password updated. Sign in to continue.' })
+        if (io.send && owner.email)
+          await io
+            .send(
+              owner.email,
+              'Your Edu Connect password was changed',
+              'Hello ' +
+                owner.name +
+                ',\n\nThe password of your Edu Connect account was just changed. If this was not you, contact your administrator immediately.\n\n' +
+                io.origin,
+            )
+            .catch(() => {})
+        return json({ message: 'Password changed. Sign in with your new password.' })
       }
       let ok
       if (!person && io.legacy && ['Student', 'Tutor', 'Admin'].includes(p.role)) {

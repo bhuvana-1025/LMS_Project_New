@@ -11,6 +11,7 @@
     "reset:students": "node scripts/reset-students.js",
     "sample": "node scripts/sample.js",
     "set-admin": "node scripts/admin.js",
+    "test:mail": "node scripts/mail.js",
     "move:supabase": "node scripts/move.js",
     "db:generate": "drizzle-kit generate"
   },

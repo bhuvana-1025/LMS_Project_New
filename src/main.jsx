@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { Emblem } from './scene'
 import { createRoot } from 'react-dom/client'
 import {
   LayoutDashboard,
@@ -141,6 +142,7 @@ function Login({ demo, legacy, login, reset }) {
     [mode, change] = useState(reset ? 'reset' : 'login'),
     [message, say] = useState(''),
     [visible, reveal] = useState(false),
+    [fine, good] = useState(false),
     [busy, set] = useState(false)
   const signing = mode === 'login',
     filled = signing && demo ? demoAccount(role) : {}
@@ -149,13 +151,18 @@ function Login({ demo, legacy, login, reset }) {
     let data = Object.fromEntries(new FormData(e.target))
     set(true)
     say('')
+    good(false)
     try {
       if (signing) await login(data)
       else {
-        let r = await request(mode, { ...data, secret: reset })
-        change('login')
+        if (mode === 'reset' && data.password !== data.again)
+          throw Error('The two passwords are different.')
+        const { again, ...sent } = data
+        let r = await request(mode, mode === 'reset' ? { ...sent, secret: reset } : sent)
+        change(mode === 'forgot' ? 'sent' : 'login')
+        reveal(false)
         say(r.message)
-        history.replaceState({}, '', location.pathname)
+        good(true)
       }
     } catch (e) {
       say(e.message)
@@ -166,20 +173,33 @@ function Login({ demo, legacy, login, reset }) {
   return (
     <div className="auth">
       <div className="authart">
-        <Brand />
-        <img className="authpic" src="/design-studio.png" alt="" />
-        <h1>Edu Connect</h1>
-        <p>Learn Today. Lead Tomorrow.</p>
+        <div className="authframe">
+          <Brand />
+          <Emblem />
+          <h2>Edu Connect</h2>
+          <hr />
+          <p>Learn Today. Lead Tomorrow.</p>
+        </div>
       </div>
       <div className="login">
         <div>
-          <div className="over">NEXTGEN LEARNERS</div>
           <h1>
-            {signing ? 'Welcome back' : mode === 'forgot' ? 'Recover access' : 'Choose a password'}
+            {
+              {
+                login: 'Welcome back',
+                forgot: 'Forgot password',
+                sent: 'Check your email',
+                reset: 'Choose a new password',
+              }[mode]
+            }
           </h1>
-          <form onSubmit={submit}>
+          {signing && <p>Sign in to continue to your learning portal.</p>}
+          {mode === 'forgot' && (
+            <p>For tutors and students. We send a link to your registered email address.</p>
+          )}
+          <form key={mode === 'login' ? 'login' : mode} onSubmit={submit}>
             {signing && (
-              <div className="tabs" role="radiogroup" aria-label="Sign in as">
+              <div className="portals" role="radiogroup" aria-label="Sign in as">
                 {portals.map((name) => (
                   <label key={name} className={name === role ? 'on' : ''}>
                     <input
@@ -197,9 +217,9 @@ function Login({ demo, legacy, login, reset }) {
                 ))}
               </div>
             )}
-            {mode !== 'reset' && (
+            {['login', 'forgot'].includes(mode) && (
               <label>
-                Username
+                {signing ? 'Username' : 'Username or registered email'}
                 <input
                   key={'username' + (demo ? role : '')}
                   name="username"
@@ -210,11 +230,26 @@ function Login({ demo, legacy, login, reset }) {
                 />
               </label>
             )}
-            {mode !== 'forgot' && (
+            {['login', 'reset'].includes(mode) && (
               <div className="field">
-                <label htmlFor="secret">
-                  {signing ? 'Password' : 'New password (10–128 characters)'}
-                </label>
+                <div className="secrethead">
+                  <label htmlFor="secret">
+                    {signing ? 'Password' : 'New password (10–128 characters)'}
+                  </label>
+                  {signing && !legacy && role !== 'Admin' && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        say('')
+                        good(false)
+                        change('forgot')
+                      }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <div className="secret">
                   <input
                     key={'password' + (demo ? role : '')}
@@ -235,32 +270,60 @@ function Login({ demo, legacy, login, reset }) {
                 </div>
               </div>
             )}
+            {mode === 'reset' && (
+              <label>
+                Type the new password again
+                <input
+                  name="again"
+                  type={visible ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+            )}
             {message && (
-              <p className="notice" role="alert">
+              <p className={fine ? 'notice fine' : 'notice'} role="alert">
                 {message}
               </p>
             )}
-            <button disabled={busy} className="btn primary">
-              {signing
-                ? busy
-                  ? 'Signing in…'
-                  : 'Sign in as ' + role
-                : mode === 'forgot'
-                  ? 'Request reset'
-                  : 'Change password'}
-            </button>
+            {mode !== 'sent' && (
+              <button disabled={busy} className="btn primary">
+                {signing
+                  ? busy
+                    ? 'Signing in…'
+                    : 'Sign in as ' + role
+                  : mode === 'forgot'
+                    ? busy
+                      ? 'Sending…'
+                      : 'Send reset link'
+                    : 'Change password'}
+              </button>
+            )}
           </form>
-          {!(signing && legacy) && (
+          {mode === 'reset' && (
             <button
               className="link"
               onClick={() => {
                 say('')
-                change(signing ? 'forgot' : 'login')
+                change('forgot')
               }}
             >
-              {signing ? 'Forgot password?' : 'Back to sign in'}
+              Request a new link
             </button>
           )}
+          {!signing && (
+            <button
+              className="link"
+              onClick={() => {
+                say('')
+                good(false)
+                change('login')
+              }}
+            >
+              Back to sign in
+            </button>
+          )}
+          {signing && !demo && <p className="authhelp">Cannot sign in? Contact your administrator.</p>}
           {demo && signing && <p>Demo credentials are filled in for each portal.</p>}
         </div>
       </div>
@@ -367,7 +430,7 @@ function App() {
   const ref = useRef(),
     timer = useRef(),
     version = useRef(0),
-    reset = new URLSearchParams(location.search).get('reset')
+    [reset] = useState(() => new URLSearchParams(location.hash.slice(1)).get('reset'))
   function tell(text, bad = false) {
     msg({ text, bad })
     clearTimeout(timer.current)
@@ -404,8 +467,11 @@ function App() {
     go('Dashboard')
   }
   useEffect(() => {
-    if (reset) set(false)
-    else refresh(true).catch((e) => error(e.message))
+    if (reset) {
+      // The secret does not stay in the address bar or the browser history.
+      history.replaceState({}, '', location.pathname)
+      set(false)
+    } else refresh(true).catch((e) => error(e.message))
     const key = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault()

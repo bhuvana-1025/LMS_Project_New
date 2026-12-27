@@ -16,6 +16,7 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
         username: 'director',
         password: 'example-123-password',
       },
+      patience: 0,
       send: async (...args) => {
         mail.push(args)
       },
@@ -190,11 +191,44 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
     assert.equal(award.status, 'Pending')
     await a('certificate', { ids: [award.id], status: 'Approved' })
     assert.equal((await s('state')).certs.length, 1)
-    await s('forgot', { username: pupil.username })
-    let secret = new URL(mail.at(-1)[2]).searchParams.get('reset')
-    await s('reset', { secret, password: 'Replacement-456!' })
+    // Password reset by email, with the username or the registered email.
+    const visitor = client(),
+      last = () => mail.at(-1)
+    const secretOf = (m) =>
+      new URLSearchParams(new URL(m[2].match(/https:\S+/)[0]).hash.slice(1)).get('reset')
+    const generic = (await visitor('forgot', { username: pupil.username })).message
+    const first = secretOf(last())
+    assert.equal(last()[0], pupil.email)
+    await visitor('forgot', { username: pupil.email.toUpperCase() })
+    const secret = secretOf(last()),
+      sent = mail.length
+    // Unknown people and the Admin get the same answer, but no email.
+    for (const username of ['nobody', 'nobody@example.com', 'director', 'admin@example.com'])
+      assert.equal((await visitor('forgot', { username })).message, generic)
+    assert.equal(mail.length, sent)
+    // Only the newest link works, once, and it signs out every device.
+    await visitor('reset', { secret: first, password: 'Replacement-456!' }, 403)
+    await visitor('reset', { secret, password: 'short' }, 400)
+    await visitor('reset', { secret, password: 'Replacement-456!' })
+    assert.match(last()[1], /password was changed/)
     await s('state', {}, 401)
-    await s('reset', { secret, password: 'Replacement-789!' }, 403)
+    await visitor('reset', { secret, password: 'Replacement-789!' }, 403)
+    // At most 3 links in 15 minutes, and a failing mail server is reported to the Admin only.
+    await visitor('forgot', { username: tutor.username })
+    assert.equal(last()[0], tutor.email)
+    const working = io.send
+    io.send = async () => {
+      throw Error('Mail server down')
+    }
+    assert.equal((await visitor('forgot', { username: tutor.username })).message, generic)
+    io.send = working
+    assert.ok((await a('problems')).problems.some((x) => x.detail?.includes('Mail server down')))
+    await visitor('forgot', { username: tutor.username })
+    const count = mail.length
+    await visitor('forgot', { username: tutor.username })
+    assert.equal(mail.length, count)
+    const stored = JSON.stringify((await db.load()).rows)
+    assert.ok(!stored.includes(secret) && !stored.includes(secretOf(last())))
     await s('login', { ...pupil, college: 'NGL School', password: 'Replacement-456!' })
   } finally {
     await db.close()

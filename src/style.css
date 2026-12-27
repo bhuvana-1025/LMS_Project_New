@@ -1465,36 +1465,126 @@ tr:hover td {
   border-color: var(--violet);
 }
 .auth {
+  --serif: Georgia, 'Times New Roman', 'Noto Serif', serif;
   display: grid;
   grid-template-columns: 1fr 1fr;
   min-height: 100dvh;
+  background: var(--panel);
 }
 .authart {
-  background: radial-gradient(ellipse at center, #7e55f5, #392098 54%, #13162f 95%);
+  display: grid;
+  padding: clamp(16px, 3vh, 28px);
   color: white;
+  background: #21185a;
+}
+/* A double gold line, like the border of a certificate. */
+.authframe {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 36px;
+  padding: clamp(18px, 4vh, 40px) 24px;
+  text-align: center;
+  border: 1px solid #ffcc3699;
+  outline: 1px solid #ffcc3640;
+  outline-offset: -7px;
 }
-.authpic {
-  width: min(73%, 440px);
-  margin: 40px 0;
-  filter: drop-shadow(0 22px 19px #110e7140);
+.emblem {
+  width: min(78%, 390px);
+  height: auto;
+  max-height: 46vh;
+  margin: clamp(16px, 4vh, 40px) 0 clamp(12px, 3vh, 28px);
 }
-.authart h1 {
-  font-size: 2.6rem;
+.authframe h2 {
+  font: 400 clamp(1.9rem, 2.8vw, 2.6rem)/1.15 var(--serif);
+  letter-spacing: 0;
 }
-.authart p {
+.authframe hr {
+  width: 64px;
+  margin: 16px 0;
+  border: 0;
+  border-top: 2px solid #ffcc36;
+}
+.authframe p {
+  font: italic 1.1rem/1.4 var(--serif);
   color: #e3e3fd;
 }
 .login > div {
-  width: min(100%, 420px);
+  width: min(100%, 390px);
 }
-.login .over {
+.login h1 {
+  font: 400 2.15rem/1.2 var(--serif);
+  letter-spacing: 0;
+}
+.login input {
+  width: 100%;
+  padding: 12px 13px;
+  font-size: 0.95rem;
+  border-color: color-mix(in srgb, var(--muted) 55%, var(--line));
+  border-radius: 4px;
+}
+.login input:focus {
+  border-color: var(--violet);
+  outline: 2px solid color-mix(in srgb, var(--violet) 30%, transparent);
+  outline-offset: 0;
+}
+.login form > .btn {
+  padding: 13px;
+  margin-top: 4px;
+  font-size: 0.95rem;
+  border-radius: 4px;
+  box-shadow: none;
+}
+.portals {
+  display: flex;
+  gap: 28px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.login .portals label {
+  position: relative;
+  display: block;
+  padding: 10px 2px 12px;
+  margin-bottom: -1px;
+  font-size: 1rem;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+.login .portals label:hover {
+  color: var(--ink);
+}
+.login .portals .on {
   color: var(--violet);
-  margin-bottom: 14px;
+  font-weight: 650;
+  border-color: var(--violet);
+}
+.login .portals input {
+  position: absolute;
+  width: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.login .portals label:has(:focus-visible) {
+  outline: 2px solid #9688ff;
+  outline-offset: 2px;
+}
+.secrethead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.secrethead .link {
+  font-size: 0.85rem;
+}
+.login .authhelp {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.login .link + .link {
+  margin-top: 12px;
 }
 .login form {
   display: grid;
@@ -1509,27 +1599,15 @@ tr:hover td {
   margin: 0;
   color: #c33051;
 }
+.login .notice.fine,
+[data-theme='dark'] .login .notice.fine {
+  color: inherit;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--soft);
+}
 [data-theme='dark'] .login .notice {
   color: #ff9db1;
-}
-.login .tabs label {
-  position: relative;
-  display: block;
-  flex: 1;
-  padding: 8px 10px;
-  text-align: center;
-  font-size: 0.9rem;
-  font-weight: 600;
-  border-radius: 9px;
-  cursor: pointer;
-}
-.login .tabs input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-.login .tabs label:has(:focus-visible) {
-  outline: 2px solid var(--violet);
 }
 .secret {
   position: relative;
@@ -2040,19 +2118,6 @@ tr:hover td {
     background: var(--violet);
     padding: 0;
   }
-  .auth {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
-  }
-  .authart {
-    padding: 20px;
-    min-height: 110px;
-  }
-  .authpic,
-  .authart h1,
-  .authart p {
-    display: none;
-  }
   .login {
     padding: 25px;
   }
@@ -2065,6 +2130,35 @@ tr:hover td {
   }
   .pad {
     padding: 15px;
+  }
+}
+@media (max-width: 880px) {
+  .auth {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .authart {
+    padding: 16px 20px;
+    border-bottom: 3px solid #ffcc36;
+  }
+  .authframe {
+    padding: 0;
+    border: 0;
+    outline: 0;
+  }
+  .emblem,
+  .authframe h2,
+  .authframe hr,
+  .authframe p {
+    display: none;
+  }
+  .login {
+    align-items: start;
+  }
+}
+@media (max-height: 720px) and (min-width: 881px) {
+  .login {
+    padding-block: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
