@@ -195,6 +195,7 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
     const { id: _, ...design } = (await a('state')).settings[0]
     await a('settings', { ...design, signer: 'New Director' })
     assert.notEqual((await s('state')).certs[0].template.signer, 'New Director')
+    assert.equal((await s('state')).certs[0].template.border, true)
     await a('certificate', { ids: [award.id], status: 'Update' }, 400)
     // Password reset by email, with the username or the registered email.
     const visitor = client(),

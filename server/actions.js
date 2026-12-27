@@ -601,7 +601,8 @@ export async function mutate(d, u, action, p, hash) {
           c.issued = now()
           c.recipient = get(d.people, c.user)?.name
           c.title = get(d.courses, c.course)?.name
-          c.template = { ...d.settings[0] }
+          // border: the outer frame uses the chosen colour. Earlier certificates keep the dark frame.
+          c.template = { ...d.settings[0], border: true }
           event('Certificate available', c.kind + ' • ' + c.title, [c.user])
         } else {
           valid(p.status === 'Revoked')

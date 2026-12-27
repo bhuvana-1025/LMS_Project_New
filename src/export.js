@@ -62,7 +62,7 @@ async function draw(d, c, url) {
   const { pen, text, rect, brand, sign, add } = await paper(pdf, d, cfg),
     center = (v, y, s, b = true, color = '#181838', w = 680, font) =>
       text(v, 421, y, s, b, color, 'center', w, font)
-  rect(0, 0, 842, 595, '#151835')
+  rect(0, 0, 842, 595, !c.template || c.template.border ? cfg.accent : '#151835')
   rect(13, 13, 816, 569, '#ffc436')
   rect(15, 15, 812, 565, 'white')
   rect(25, 25, 792, 545, cfg.accent)

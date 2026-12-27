@@ -857,7 +857,7 @@ function CertificatePreview({ values }) {
           start: new Date(),
           end: new Date(),
           issued: new Date(),
-          template: { heading: heading || ' ', signer: signer || ' ', accent, signature },
+          template: { heading: heading || ' ', signer: signer || ' ', accent, signature, border: true },
         }
         const picture = await (await import('./export')).certificateImage(d, sample, location.origin)
         if (current) {
