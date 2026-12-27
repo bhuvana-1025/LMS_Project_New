@@ -2267,3 +2267,37 @@ tr:hover td {
 [data-theme='dark'] .link.delete {
   color: #ff9db1;
 }
+
+/* Install app: on the login pages and at the bottom of the menu */
+.login .install {
+  margin-top: 20px;
+}
+.login .install button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--violet);
+  color: var(--violet);
+  background: transparent;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login .install button:hover {
+  background: color-mix(in srgb, var(--violet) 8%, transparent);
+}
+.install svg {
+  width: 18px;
+  height: 18px;
+}
+.install ol {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding-left: 22px;
+  list-style: decimal;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Features } from './scene'
+import { InstallApp } from './install'
 import { createRoot } from 'react-dom/client'
 import {
   LayoutDashboard,
@@ -357,6 +358,7 @@ function Login({ demo, legacy, login, reset }) {
               </a>
             </div>
           )}
+          {signing && portal !== 'Admin' && <InstallApp />}
         </div>
       </div>
     </div>
@@ -671,6 +673,7 @@ function App() {
             ))}
           </nav>
           <div className="footnav">
+            {d.me.role !== 'Admin' && <InstallApp />}
             <button onClick={logout}>
               <LogOut />
               Sign out
