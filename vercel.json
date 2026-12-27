@@ -11,5 +11,11 @@
   },
   "regions": [
     "bom1"
+  ],
+  "rewrites": [
+    {
+      "source": "/:portal(student|tutor|admin)",
+      "destination": "/index.html"
+    }
   ]
 }

@@ -233,6 +233,7 @@ test('Fresh production installation, invitations, timed assessment, attendance, 
     const generic = (await visitor('forgot', { username: pupil.username })).message
     const first = secretOf(last())
     assert.equal(last()[0], pupil.email)
+    assert.match(last()[2], /\/student#reset=/)
     await visitor('forgot', { username: pupil.email.toUpperCase() })
     const secret = secretOf(last()),
       sent = mail.length

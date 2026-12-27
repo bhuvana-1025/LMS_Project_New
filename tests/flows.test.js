@@ -257,7 +257,7 @@ test('PostgreSQL • portal and workflow checks', async () => {
     const found = (text) => problems.find((x) => x.message.includes(text))
     assert.equal(found('very busy').kind, 'App error')
     assert.deepEqual([found('Broken').page, found('Broken').detail.length], ['Courses', 3000])
-    assert.equal(found('Check your portal').detail, 'Wrong password.')
+    assert.equal(found('Wrong username').detail, 'Wrong password.')
     assert.ok(!JSON.stringify(problems).includes('Wrong-password-1'))
     assert.deepEqual(open(now).sort(), ['Q1', 'Q2'])
     // The exam waits for every quiz and assignment too.

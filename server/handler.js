@@ -306,7 +306,10 @@ async function respond(req, io) {
               const secret = uid() + uid()
               d.resets = d.resets.filter((r) => r.user !== person.id && r.until > Date.now())
               d.resets.push({ id: await digest(secret), user: person.id, until: Date.now() + 1800000 })
-              mail = resetEmail(person, io.origin + '/#reset=' + secret)
+              mail = resetEmail(
+                person,
+                io.origin + '/' + person.role.toLowerCase() + '#reset=' + secret,
+              )
             } else {
               const admins = d.people.filter((r) => r.role === 'Admin' && r.active).map((r) => r.id)
               d.news.push({
@@ -404,7 +407,7 @@ async function respond(req, io) {
             get(d.colleges, person.college)?.name.toLowerCase() === p.college?.trim().toLowerCase()))
       )) {
         await save()
-        const message = 'Check your portal, login details and account status.'
+        const message = 'Wrong username or password, or this is not your login page.'
         req.person = person
         req.problem = {
           status: 401,

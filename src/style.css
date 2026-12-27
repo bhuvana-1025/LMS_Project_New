@@ -1584,79 +1584,50 @@ tr:hover td {
 /* Metro tiles: flat colours, square corners, a large icon and the name at the bottom. */
 .portals {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 6px;
+  margin-top: 26px;
 }
-.login .portals label {
-  position: relative;
+.portals a {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  align-items: flex-start;
-  height: 96px;
-  padding: 12px;
-  overflow: hidden;
-  font-size: 0.95rem;
+  height: 150px;
+  padding: 18px;
+  font-size: 1.05rem;
   font-weight: 600;
   color: white;
-  cursor: pointer;
   transition: transform 0.12s;
 }
-.login .portals .student {
+.portals .student {
   background: #6042e7;
 }
-.login .portals .tutor {
+.portals .tutor {
   background: #2b2478;
 }
-.login .portals .admin {
-  color: #161b36;
-  background: #ffcc36;
-}
 .portals svg {
-  width: 32px;
-  height: 32px;
-  stroke-width: 1.6;
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.5;
 }
-.login .portals label:active {
-  transform: scale(0.97);
-}
-.login .portals label:not(.on):hover {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 30%, transparent);
-}
-.login .portals .on {
+.portals a:hover {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-/* The tick sits in a folded corner. */
-.portals .on::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  border: solid transparent;
-  border-width: 0 34px 34px 0;
-  border-right-color: var(--ink);
+.portals a:active {
+  transform: scale(0.98);
 }
-.portals .tick {
-  position: absolute;
-  z-index: 1;
-  top: 2px;
-  right: 2px;
-  width: 15px;
-  height: 15px;
-  stroke-width: 3;
-  color: var(--panel);
-}
-.login .portals input {
-  position: absolute;
-  width: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-.login .portals label:has(:focus-visible) {
+.portals a:focus-visible {
   outline: 3px solid #9688ff;
   outline-offset: 2px;
+}
+.login .authhelp p {
+  margin: 0 0 8px;
+}
+.authhelp a {
+  font-size: 0.9rem;
+  color: var(--violet);
+  font-weight: 600;
 }
 .secrethead {
   display: flex;

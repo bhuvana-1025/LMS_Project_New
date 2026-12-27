@@ -42,7 +42,6 @@ import {
   Play,
   FileChartColumn,
   ShieldCheck,
-  Check,
   Eye,
   EyeOff,
 } from 'lucide-react'
@@ -142,14 +141,19 @@ const portals = [
   ['Tutor', Users],
   ['Admin', ShieldCheck],
 ]
+// Every role has its own login page: /student, /tutor and /admin. The home page links to them.
+const portal = portals.find(
+  ([name]) => location.pathname.toLowerCase().replace(/\/+$/, '') === '/' + name.toLowerCase(),
+)?.[0]
 function Login({ demo, legacy, login, reset }) {
-  const [role, choose] = useState('Student'),
-    [mode, change] = useState(reset ? 'reset' : 'login'),
+  const role = portal || 'Student'
+  const [mode, change] = useState(reset ? 'reset' : 'login'),
     [message, say] = useState(''),
     [visible, reveal] = useState(false),
     [fine, good] = useState(false),
     [busy, set] = useState(false)
   const signing = mode === 'login',
+    choosing = signing && !portal,
     filled = signing && demo ? demoAccount(role) : {}
   async function submit(e) {
     e.preventDefault()
@@ -195,122 +199,126 @@ function Login({ demo, legacy, login, reset }) {
           <h1>
             {
               {
-                login: 'Welcome back',
+                login: portal ? portal + ' login' : 'Welcome',
                 forgot: 'Forgot password',
                 sent: 'Check your email',
                 reset: 'Choose a new password',
               }[mode]
             }
           </h1>
-          {signing && <p>Sign in to continue to your learning portal.</p>}
+          {signing && (
+            <p>
+              {choosing ? 'Choose your login page.' : 'Sign in to continue to your learning portal.'}
+            </p>
+          )}
+          {choosing && message && <p className="notice fine">{message}</p>}
+          {choosing && (
+            <>
+              <nav className="portals" aria-label="Login pages">
+                {portals
+                  .filter(([name]) => name !== 'Admin')
+                  .map(([name, Icon]) => (
+                    <a key={name} className={name.toLowerCase()} href={'/' + name.toLowerCase()}>
+                      <Icon />
+                      <span>{name} login</span>
+                    </a>
+                  ))}
+              </nav>
+              <p className="authhelp">
+                <a href="/admin">Administrator login</a>
+              </p>
+            </>
+          )}
           {mode === 'forgot' && (
             <p>For tutors and students. We send a link to your registered email address.</p>
           )}
-          <form key={mode === 'login' ? 'login' : mode} onSubmit={submit}>
-            {signing && (
-              <div className="portals" role="radiogroup" aria-label="Sign in as">
-                {portals.map(([name, Icon]) => (
-                  <label key={name} className={name.toLowerCase() + (name === role ? ' on' : '')}>
+          {!choosing && (
+            <form key={mode} onSubmit={submit}>
+              {signing && <input type="hidden" name="role" value={role} />}
+              {['login', 'forgot'].includes(mode) && (
+                <label>
+                  {signing ? 'Username' : 'Username or registered email'}
+                  <input
+                    key={'username' + (demo ? role : '')}
+                    name="username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    required
+                    defaultValue={filled.username || ''}
+                  />
+                </label>
+              )}
+              {['login', 'reset'].includes(mode) && (
+                <div className="field">
+                  <div className="secrethead">
+                    <label htmlFor="secret">
+                      {signing ? 'Password' : 'New password (10–128 characters)'}
+                    </label>
+                    {signing && !legacy && role !== 'Admin' && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                          say('')
+                          good(false)
+                          change('forgot')
+                        }}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="secret">
                     <input
-                      type="radio"
-                      name="role"
-                      value={name}
-                      checked={name === role}
-                      onChange={() => {
-                        choose(name)
-                        say('')
-                      }}
+                      key={'password' + (demo ? role : '')}
+                      name="password"
+                      id="secret"
+                      autoComplete={signing ? 'current-password' : 'new-password'}
+                      type={visible ? 'text' : 'password'}
+                      required
+                      defaultValue={filled.password || ''}
                     />
-                    <Icon />
-                    <span>{name}</span>
-                    {name === role && <Check className="tick" />}
-                  </label>
-                ))}
-              </div>
-            )}
-            {['login', 'forgot'].includes(mode) && (
-              <label>
-                {signing ? 'Username' : 'Username or registered email'}
-                <input
-                  key={'username' + (demo ? role : '')}
-                  name="username"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  required
-                  defaultValue={filled.username || ''}
-                />
-              </label>
-            )}
-            {['login', 'reset'].includes(mode) && (
-              <div className="field">
-                <div className="secrethead">
-                  <label htmlFor="secret">
-                    {signing ? 'Password' : 'New password (10–128 characters)'}
-                  </label>
-                  {signing && !legacy && role !== 'Admin' && (
                     <button
                       type="button"
-                      className="link"
-                      onClick={() => {
-                        say('')
-                        good(false)
-                        change('forgot')
-                      }}
+                      aria-label={visible ? 'Hide password' : 'Show password'}
+                      onClick={() => reveal(!visible)}
                     >
-                      Forgot password?
+                      {visible ? <EyeOff /> : <Eye />}
                     </button>
-                  )}
+                  </div>
                 </div>
-                <div className="secret">
+              )}
+              {mode === 'reset' && (
+                <label>
+                  Type the new password again
                   <input
-                    key={'password' + (demo ? role : '')}
-                    name="password"
-                    id="secret"
-                    autoComplete={signing ? 'current-password' : 'new-password'}
+                    name="again"
                     type={visible ? 'text' : 'password'}
+                    autoComplete="new-password"
                     required
-                    defaultValue={filled.password || ''}
                   />
-                  <button
-                    type="button"
-                    aria-label={visible ? 'Hide password' : 'Show password'}
-                    onClick={() => reveal(!visible)}
-                  >
-                    {visible ? <EyeOff /> : <Eye />}
-                  </button>
-                </div>
-              </div>
-            )}
-            {mode === 'reset' && (
-              <label>
-                Type the new password again
-                <input
-                  name="again"
-                  type={visible ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                />
-              </label>
-            )}
-            {message && (
-              <p className={fine ? 'notice fine' : 'notice'} role="alert">
-                {message}
-              </p>
-            )}
-            {mode !== 'sent' && (
-              <button disabled={busy} className="btn primary">
-                {signing
-                  ? busy
-                    ? 'Signing in…'
-                    : 'Sign in as ' + role
-                  : mode === 'forgot'
+                </label>
+              )}
+              {message && (
+                <p className={fine ? 'notice fine' : 'notice'} role="alert">
+                  {message}
+                </p>
+              )}
+              {mode !== 'sent' && (
+                <button disabled={busy} className="btn primary">
+                  {signing
                     ? busy
-                      ? 'Sending…'
-                      : 'Send reset link'
-                    : 'Change password'}
-              </button>
-            )}
-          </form>
+                      ? 'Signing in…'
+                      : 'Sign in as ' + role
+                    : mode === 'forgot'
+                      ? busy
+                        ? 'Sending…'
+                        : 'Send reset link'
+                      : 'Change password'}
+                </button>
+              )}
+            </form>
+          )}
           {mode === 'reset' && (
             <button
               className="link"
@@ -334,8 +342,21 @@ function Login({ demo, legacy, login, reset }) {
               Back to sign in
             </button>
           )}
-          {signing && !demo && <p className="authhelp">Cannot sign in? Contact your administrator.</p>}
-          {demo && signing && <p>Demo credentials are filled in for each portal.</p>}
+          {signing && portal && (
+            <div className="authhelp">
+              {demo && <p>Demo credentials are filled in.</p>}
+              {!demo && portal !== 'Admin' && <p>Cannot sign in? Contact your administrator.</p>}
+              <a href={{ Student: '/tutor', Tutor: '/student', Admin: '/' }[portal]}>
+                {
+                  {
+                    Student: 'Go to tutor login',
+                    Tutor: 'Go to student login',
+                    Admin: 'Student and tutor login',
+                  }[portal]
+                }
+              </a>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -561,7 +582,9 @@ function App() {
         <LoaderCircle className="spin" /> Opening Edu Connect…
       </div>
     )
-  if (!d) return <Login {...{ demo, legacy, login, reset }} />
+  // Someone signed in with another role still gets the login page they opened.
+  if (!d || (portal && !demo && d.me.role !== portal))
+    return <Login {...{ demo, legacy, login, reset }} />
   let m = d.me,
     R = m.role,
     A = R === 'Admin',

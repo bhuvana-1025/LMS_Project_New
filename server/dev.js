@@ -2,8 +2,12 @@ import express from 'express'
 import api from './node.js'
 const app = express()
 app.all('/api', api)
-if (process.argv.includes('--prod')) app.use(express.static('dist/client'))
-else
+if (process.argv.includes('--prod')) {
+  app.use(express.static('dist/client'))
+  app.get(['/student', '/tutor', '/admin'], (_, res) =>
+    res.sendFile('index.html', { root: 'dist/client' }),
+  )
+} else
   app.use(
     (
       await (
